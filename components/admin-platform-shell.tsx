@@ -33,8 +33,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { permissionForPath } from "@/lib/sales-permissions";
 import type { SalesPermission } from "@/lib/types";
+import { MobileAppSupport } from "@/components/mobile-app-support";
 
-const BRAND_LOGO_SRC = "/brand/coach-for-life-logo-horizontal.png";
+const BRAND_LOGO_SRC = "/brand/coach-for-life-logo-compact.png";
 
 type NavItem = {
   href: string;
@@ -181,6 +182,12 @@ export function AdminPlatformShell({
   const [viewer, setViewer] = useState<{ role: "admin" | "sales" | "none"; name: string; permissions: SalesPermission[] }>({ role: "none", name: "", permissions: [] });
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+  const mobileSearchBoxRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const bottomNavRef = useRef<HTMLElement>(null);
   const activeGroup = useMemo(() => navGroups.find((group) => isGroupActive(group, pathname))?.label ?? "", [pathname]);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => activeGroup ? { [activeGroup]: true } : {});
   const [openReportSections, setOpenReportSections] = useState<Record<string, boolean>>({ Workshop: true });
@@ -201,6 +208,9 @@ export function AdminPlatformShell({
     return visibleAllNavItems.filter((item) => item.label.toLowerCase().includes(value)).slice(0, 7);
   }, [searchQuery, viewer]);
   const showResults = searchFocused && searchMatches.length > 0;
+  const mobileNavItems = (viewer.role === "admin"
+    ? [quickItems[0], { href: "/crm/today", icon: Target, label: "Sales" }, { href: "/workshop-master", icon: Layers3, label: "Workshops" }]
+    : visibleAllNavItems.filter((item) => ["/crm/today", "/crm/follow-ups", "/crm/sessions", "/crm/analytics"].includes(item.href)).slice(0, 3));
 
   useEffect(() => {
     setActiveIndex(0);
@@ -228,21 +238,52 @@ export function AdminPlatformShell({
   }, []);
 
   useEffect(() => {
-    if (!sidebarOpen) return;
+    if (!sidebarOpen || desktopSidebar) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    const background = [headerRef.current, contentRef.current, bottomNavRef.current];
+    background.forEach((element) => { if (element) element.inert = true; });
+    const focusable = () => Array.from(sidebarRef.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), [tabindex="0"]') ?? []).filter((element) => element.getClientRects().length > 0);
+    focusable()[0]?.focus();
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSidebarOpen(false);
+      }
+      if (event.key !== "Tab") return;
+      const elements = focusable();
+      const first = elements[0];
+      const last = elements[elements.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
+      background.forEach((element) => { if (element) element.inert = false; });
+      document.removeEventListener("keydown", onKeyDown);
+      previousFocus?.focus();
     };
-  }, [sidebarOpen]);
+  }, [sidebarOpen, desktopSidebar]);
 
   // Global Ctrl/Cmd+K shortcut to focus the command palette.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        if (window.matchMedia("(min-width: 768px)").matches) {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        } else {
+          setMobileSearchOpen(true);
+          mobileSearchInputRef.current?.focus();
+        }
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -252,7 +293,7 @@ export function AdminPlatformShell({
   // Close the results dropdown when clicking outside the search box.
   useEffect(() => {
     function onPointerDown(event: MouseEvent) {
-      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as Node)) {
+      if (!searchBoxRef.current?.contains(event.target as Node) && !mobileSearchBoxRef.current?.contains(event.target as Node)) {
         setSearchFocused(false);
       }
     }
@@ -263,6 +304,7 @@ export function AdminPlatformShell({
   function goToMatch(href: string) {
     setSearchQuery("");
     setSearchFocused(false);
+    setMobileSearchOpen(false);
     router.push(href);
   }
 
@@ -302,13 +344,15 @@ export function AdminPlatformShell({
 
   return (
     <main className="cfl-admin-shell min-h-screen overflow-x-hidden bg-slate-100 text-slate-950">
-      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/90 shadow-[0_1px_24px_rgba(15,23,42,0.05)] backdrop-blur-xl">
+      <a className="cfl-skip-link" href="#main-content">Skip to content</a>
+      <header ref={headerRef} className="cfl-app-header sticky top-0 z-40 border-b border-slate-200/80 bg-white/90 shadow-[0_1px_24px_rgba(15,23,42,0.05)] backdrop-blur-xl">
         <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-2 px-3 py-2 sm:px-4 lg:px-5">
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <button
               aria-expanded={sidebarOpen}
+              aria-controls="app-sidebar"
               aria-label="Toggle sidebar"
-              className="grid size-9 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-slate-700 shadow-sm transition hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700"
+              className="grid size-9 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-slate-700 shadow-sm transition hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700 lg:hidden"
               onClick={() => setSidebarOpen((open) => !open)}
               type="button"
             >
@@ -325,7 +369,7 @@ export function AdminPlatformShell({
           </div>
 
           <div
-            className="relative hidden min-w-[360px] max-w-xl flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 transition focus-within:border-emerald-300 focus-within:bg-white focus-within:shadow-sm md:flex"
+            className="relative hidden min-w-0 max-w-xl flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 transition focus-within:border-emerald-300 focus-within:bg-white focus-within:shadow-sm md:flex"
             ref={searchBoxRef}
           >
             <Search className="size-4 text-slate-400" />
@@ -370,7 +414,7 @@ export function AdminPlatformShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <div className="hidden text-right sm:block">
+            <div className="hidden text-right xl:block">
               <p className="text-xs font-semibold text-slate-500">Welcome</p>
               <p className="text-sm font-bold text-slate-900">{viewer.name || "User"}</p>
             </div>
@@ -398,11 +442,12 @@ export function AdminPlatformShell({
         </div>
         {mobileSearchOpen ? (
           <div className="border-t border-slate-200/80 px-3 py-3 md:hidden">
-            <div className="relative mx-auto max-w-[1540px]" ref={searchBoxRef}>
+            <div className="relative mx-auto max-w-[1540px]" ref={mobileSearchBoxRef}>
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
               <input
                 aria-label="Search pages, reports and workflows"
                 autoFocus
+                ref={mobileSearchInputRef}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-3 text-sm font-semibold outline-none placeholder:text-slate-400"
                 onChange={(event) => setSearchQuery(event.target.value)}
                 onFocus={() => setSearchFocused(true)}
@@ -442,10 +487,15 @@ export function AdminPlatformShell({
         />
       ) : null}
 
-      <div className="mx-auto grid min-w-0 max-w-[1600px] gap-3 px-3 py-3 sm:px-4 lg:grid-cols-[250px_minmax(0,1fr)] lg:px-5 lg:py-3">
+      <div className="cfl-workspace mx-auto grid min-w-0 max-w-[1600px] gap-3 px-3 py-3 sm:px-4 lg:grid-cols-[250px_minmax(0,1fr)] lg:px-5 lg:py-3">
         <aside
+          id="app-sidebar"
+          ref={sidebarRef}
+          role={!desktopSidebar && sidebarOpen ? "dialog" : undefined}
+          aria-modal={!desktopSidebar && sidebarOpen ? true : undefined}
+          aria-label="Navigation menu"
           aria-hidden={!desktopSidebar && !sidebarOpen}
-          className={`${sidebarOpen ? "left-3 translate-x-0" : "left-0 -translate-x-full"} fixed bottom-3 top-3 z-50 w-[min(270px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-white/10 bg-slate-950 p-2.5 shadow-2xl transition-transform duration-200 lg:sticky lg:top-[68px] lg:z-20 lg:block lg:h-[calc(100vh-80px)] lg:w-auto lg:translate-x-0 lg:shadow-panel`}
+          className={`cfl-sidebar ${sidebarOpen ? "left-3 translate-x-0" : "left-0 -translate-x-full"} fixed bottom-3 top-3 z-50 w-[min(320px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-white/10 bg-slate-950 p-2.5 shadow-2xl transition-transform duration-200 lg:sticky lg:top-[68px] lg:z-20 lg:block lg:h-[calc(100dvh-80px)] lg:w-auto lg:translate-x-0 lg:shadow-panel`}
           data-open={sidebarOpen}
           inert={!desktopSidebar && !sidebarOpen ? true : undefined}
         >
@@ -599,10 +649,11 @@ export function AdminPlatformShell({
           </nav>
         </aside>
 
-        <section className="min-w-0 space-y-3">
+        <div ref={contentRef} id="main-content" tabIndex={-1} className="cfl-page-content min-w-0 space-y-3">
+          <MobileAppSupport />
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft lg:px-5">
             <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
+              <div className="min-w-0 flex-1">
                 <p className="text-[11px] font-black uppercase tracking-[0.18em] text-emerald-700">Admin Platform</p>
                 <h1 className="mt-1 text-xl font-black tracking-tight text-slate-950 md:text-2xl">{title}</h1>
                 {description ? <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">{description}</p> : null}
@@ -620,8 +671,16 @@ export function AdminPlatformShell({
             </div>
           </div>
           {children}
-        </section>
+        </div>
       </div>
+      <nav ref={bottomNavRef} aria-label="Mobile navigation" className="cfl-bottom-nav lg:hidden" style={{ gridTemplateColumns: `repeat(${mobileNavItems.length + 1}, minmax(0, 1fr))` }}>
+        {mobileNavItems.map((item) => {
+          const Icon = item.icon;
+          const active = pathname === item.href || (item.href === "/crm/today" && pathname.startsWith("/crm/leads/"));
+          return <a aria-current={active ? "page" : undefined} className={active ? "cfl-mobile-nav-item is-active" : "cfl-mobile-nav-item"} href={item.href} key={item.href}><Icon aria-hidden="true" className="size-5" /><span>{item.label === "CRM Today" ? "Today" : item.label === "Follow-ups" ? "Tasks" : item.label === "Sales Sessions" ? "Sessions" : item.label}</span></a>;
+        })}
+        <button aria-controls="app-sidebar" aria-expanded={sidebarOpen} className="cfl-mobile-nav-item" onClick={() => setSidebarOpen(true)} type="button"><Menu aria-hidden="true" className="size-5" /><span>More</span></button>
+      </nav>
     </main>
   );
 }

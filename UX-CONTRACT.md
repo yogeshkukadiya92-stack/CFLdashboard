@@ -84,6 +84,8 @@
 - Route error / 403 page behavior: APIs return 401/403; dedicated app-owned route error surfaces remain a tracked platform gap.
 - Breadcrumb/tab/route-state policy: Use route links for destinations and pressed-state controls for transient response scopes.
 - Sidebar/drawer/bottom-sheet transformation: Persistent desktop sidebar; modal navigation drawer on narrow screens with inert background and focus restoration.
+- Phone navigation: Below 1024px, safe-area-aware bottom destinations follow existing viewer permissions; More exposes all allowed pages. Phone inputs use 16px text and controls use at least 44px touch height.
+- Home-screen app: Standalone manifest and install affordance where supported. On iOS use Safari → Share → Add to Home Screen. An internet connection is required for live data and saves; the service worker caches only the public offline notice.
 - Responsive table strategy: Horizontal scroll preserves row comparison. Sticky identifier columns apply only at large breakpoints. Related contact and payment values share labeled cells; no data or action is silently hidden.
 - Truncation/full-value access: Email truncation has its full value in the accessible/title path; primary names and call notes wrap.
 - Focus restoration and sticky-obstruction policy: Dialogs trap focus, Escape-close when no child modal is active, and restore the opening trigger. Sticky headers remain opaque.

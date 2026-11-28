@@ -431,7 +431,302 @@ main td {
 
 @media (max-width: 767px) {
   .cfl-admin-shell {
-    --cfl-control-height: 40px;
+    --cfl-control-height: 44px;
+  }
+}
+
+/* Mobile workspace: shared by every authenticated dashboard route. */
+.cfl-skip-link {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 100;
+  padding: 12px 16px;
+  border-radius: 8px;
+  color: white;
+  background: var(--cfl-text);
+}
+
+.cfl-skip-link:focus {
+  top: 12px;
+}
+
+.cfl-bottom-nav {
+  display: none;
+}
+
+.cfl-page-content,
+.cfl-page-content .grid > * {
+  min-width: 0;
+}
+
+.cfl-page-content {
+  overflow-wrap: anywhere;
+}
+
+main img {
+  max-width: 100%;
+}
+
+@media (max-width: 1023px) {
+  .cfl-admin-shell {
+    --cfl-control-height: 44px;
+    min-height: 100dvh;
+    padding-bottom: calc(80px + env(safe-area-inset-bottom));
+  }
+
+  .cfl-app-header {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .cfl-workspace {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+
+  .cfl-sidebar {
+    top: max(12px, env(safe-area-inset-top));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+  }
+
+  .cfl-sidebar[aria-hidden="true"] {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .cfl-bottom-nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 30;
+    display: grid;
+    padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    border-top: 1px solid var(--cfl-border);
+    background: var(--cfl-surface);
+    box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.04);
+  }
+
+  .cfl-admin-shell .cfl-mobile-nav-item {
+    display: flex;
+    min-height: 56px;
+    min-width: 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border-radius: 10px;
+    color: var(--cfl-muted);
+    font-size: 11px;
+    font-weight: 700;
+    text-decoration: none;
+    background: transparent;
+  }
+
+  .cfl-admin-shell .cfl-mobile-nav-item.is-active {
+    background: var(--cfl-accent-soft);
+    color: var(--cfl-accent-hover);
+  }
+
+  .cfl-page-content :is(.overflow-x-auto, .overflow-auto) {
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .cfl-admin-shell :is(button, a)[class*="size-"] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .cfl-admin-shell aside nav :is(a, button) {
+    min-height: 44px;
+  }
+
+  .cfl-workflow-workspace > header {
+    flex-wrap: wrap;
+    padding-top: max(12px, env(safe-area-inset-top));
+  }
+
+  .cfl-workflow-workspace :is(button, a),
+  .cfl-workflow-editor :is(button, a) {
+    min-height: 44px;
+  }
+
+  .cfl-workflow-editor {
+    overflow-y: auto !important;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .cfl-workflow-editor > header > div:first-child {
+    flex-wrap: wrap;
+  }
+
+  .cfl-workflow-toolbar {
+    height: auto;
+    min-height: 56px;
+    flex-wrap: wrap;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .cfl-workflow-toolbar > div {
+    max-width: 100%;
+    overflow-x: auto;
+    flex-shrink: 0;
+  }
+
+  .cfl-workflow-toolbar > div > button {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  /* 16px prevents automatic iOS zoom while typing; pinch zoom stays enabled. */
+  main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  main select,
+  main textarea {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+
+  .cfl-admin-shell :is(button, a[class*="rounded"]) {
+    min-height: 44px;
+  }
+
+  .cfl-admin-shell button:has(> svg:only-child) {
+    min-width: 44px;
+  }
+
+  .cfl-workflow-editor :is(input, select, textarea) {
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 16px !important;
+  }
+
+  .cfl-admin-shell :is(input[type="checkbox"], input[type="radio"]) {
+    min-height: 22px;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+
+  .cfl-page-content :is(h1, h2, h3, p, label, dd) {
+    overflow-wrap: anywhere;
+  }
+
+  .cfl-page-content .grid > :is(input, select, textarea, label, fieldset) {
+    width: 100%;
+  }
+
+  /* Keep comparison tables intact and scroll the panel, not the whole page. */
+  .cfl-page-content div:has(> table) {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .cfl-page-content div:has(> table)::before {
+    content: "Swipe sideways to see all columns";
+    display: block;
+    position: sticky;
+    left: 0;
+    width: fit-content;
+    max-width: 100%;
+    padding: 8px 10px;
+    color: var(--cfl-muted);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .cfl-admin-shell th,
+  .cfl-admin-shell td {
+    padding: 10px !important;
+  }
+
+  .cfl-admin-shell [class~="fixed"][class~="inset-0"] {
+    max-height: 100dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .cfl-admin-shell [class~="fixed"][class~="inset-0"] > form {
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+    overflow-y: auto;
+    padding-bottom: max(16px, env(safe-area-inset-bottom)) !important;
+  }
+
+  .crm-today-filters > :is(label, fieldset) {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .crm-today-stats > div {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+
+  .crm-today-stats > div > p {
+    margin-top: 0 !important;
+  }
+
+  .crm-today-stats > div > p:nth-child(2) {
+    justify-self: end;
+  }
+
+  .crm-today-stats > div > p:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .crm-today-filters > label select {
+    width: 100%;
+  }
+
+  .crm-today-date-range {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .crm-today-date-range label {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+  }
+
+  .crm-today-date-range input {
+    width: 100%;
+  }
+
+  .crm-lead-row {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .crm-lead-row > a {
+    min-height: 44px;
+  }
+
+  .crm-lead-row > .crm-lead-stage {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .crm-lead-actions {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .crm-lead-actions > :is(a, button) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
   }
 }
 

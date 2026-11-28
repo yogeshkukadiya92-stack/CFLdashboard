@@ -321,7 +321,7 @@ export default function SalesPersonPage() {
 
         <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
           <h3 className="text-xl font-black text-slate-950">Manage Workshop-wise Commission and Direct Client Commission</h3>
-          <div className="mt-5 grid gap-4 lg:grid-cols-[1fr_220px_220px_auto]">
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_180px_180px_auto]">
             <WorkshopTagFilter {...workshopTagFilter} /><Field label="Select Workshop">
               <select className={inputClass} onChange={(event) => setCommissionWorkshop(event.target.value)} value={commissionWorkshop}>
                 <option value="">Select Workshop</option>

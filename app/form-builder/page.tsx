@@ -698,7 +698,7 @@ export default function FormBuilderPage() {
                   <ToggleButton active={align === "left"} onClick={() => setAlign("left")} title="Align left"><AlignLeft className="size-4" /></ToggleButton>
                   <ToggleButton active={align === "center"} onClick={() => setAlign("center")} title="Align center"><AlignCenter className="size-4" /></ToggleButton>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="text-sm font-bold text-slate-600">Accent</span>
                   {accentOptions.map((color) => (
                     <button

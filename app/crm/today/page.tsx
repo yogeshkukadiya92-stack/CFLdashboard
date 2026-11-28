@@ -150,7 +150,7 @@ export default function CrmTodayPage() {
   return <AdminPlatformShell activeLabel="CRM Today" description="Your prioritized sales work—who to contact, why, and what to do next." title="Today">
     {message ? <div className="mb-4 flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700"><span>{message}</span><button onClick={()=>setMessage("")} type="button"><X className="size-4" /></button></div> : null}
     <div className="mb-5"><p className="text-sm font-black text-slate-500">{greeting()}</p><h2 className="mt-1 text-3xl font-black tracking-tight text-slate-950">Today&apos;s work</h2></div>
-    <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+    <section className="crm-today-stats grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
       <Stat icon={Flame} label="Hot leads" value={counts.hot} tone="rose" /><Stat icon={Phone} label="Calls due" value={counts.due} tone="sky" /><Stat icon={AlertTriangle} label="Overdue" value={counts.overdue} tone="rose" /><Stat icon={CalendarClock} label="Meetings" value={counts.meetings} tone="violet" /><Stat icon={UserPlus} label="New leads" value={counts.newLeads} tone="emerald" /><Stat icon={Clock3} label="No next action" value={counts.noAction} tone="amber" />
     </section>
     <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -164,7 +164,7 @@ export default function CrmTodayPage() {
         </div>
       </header>
       <div className="border-b border-slate-200 px-5 py-4">
-        <div className="flex flex-wrap items-end gap-3">
+        <div className="crm-today-filters flex flex-wrap items-end gap-3">
           <div className="w-full sm:max-w-xs">
             <label className="block text-sm font-bold text-slate-700" htmlFor="crm-mobile-search">Search by name or mobile</label>
             <div className="relative mt-2">
@@ -174,7 +174,7 @@ export default function CrmTodayPage() {
           </div>
           <fieldset>
             <legend className="text-sm font-bold text-slate-700">Lead created date (IST)</legend>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="crm-today-date-range mt-2 flex flex-wrap gap-2">
               <label className="flex items-center gap-2 text-sm text-slate-600">
                 From <input className="rounded-lg border border-slate-300 px-2 py-2.5" max={toDate || undefined} onChange={(event) => setFromDate(event.target.value)} type="date" value={fromDate} />
               </label>
@@ -190,14 +190,16 @@ export default function CrmTodayPage() {
         {invalidRange ? <p className="mt-2 text-sm text-rose-700" role="alert">The To date must be on or after the From date.</p> : null}
         {loadStatus === "ready" ? <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-800" role="status">Matching leads: {visibleLeads.length} / {allLeads.length} · Showing {Math.min(visibleLimit, visibleLeads.length)}{!visibleLeads.length ? " · No leads match the selected filters." : ""}</p> : null}
       </div>
-      <div className="divide-y divide-slate-100">{visibleLeads.slice(0, visibleLimit).map((item, index) => <div className="flex flex-wrap items-center gap-3 p-4 hover:bg-slate-50" key={item.lead.id}>
+      <div className="divide-y divide-slate-100">{visibleLeads.slice(0, visibleLimit).map((item, index) => <div className="crm-lead-row flex flex-wrap items-center gap-3 p-4 hover:bg-slate-50" key={item.lead.id}>
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-black text-slate-600">{index + 1}</span>
         <a className="min-w-0 flex-1" href={`/crm/leads/${encodeURIComponent(item.lead.id)}`}><span className="block text-sm font-black">{item.lead.name}</span>{item.lead.mobile ? <span className="mt-1 block text-xs font-semibold text-slate-600">{item.lead.mobile}</span> : null}<span className="mt-1 block text-xs font-semibold text-slate-500">{item.lead.interest || "General enquiry"} · {item.lead.city || item.lead.source}</span><span className="mt-1 block text-xs text-slate-500">{item.reason}</span><span className="mt-1 block text-xs text-slate-500">Quality: {item.lead.priority || "Warm"} · Score: {item.lead.score} · Last contact: {lastContactTime(item.lead) ? exportDateTime(new Date(lastContactTime(item.lead)).toISOString()) : "Not recorded"}</span></a>
-        <span className="rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold">{item.lead.stage}</span>
+        <span className="crm-lead-stage rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold">{item.lead.stage}</span>
+        <div className="crm-lead-actions flex flex-wrap items-center gap-2">
         <button className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50" disabled={item.lead.blocked} onClick={() => setCallLead(item.lead)} type="button"><Phone className="size-4" />Call</button>
         <button className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-700" onClick={() => setNoteLead(item.lead)} type="button">Add note</button>
         <a className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold" href={`/crm/leads/${encodeURIComponent(item.lead.id)}`}>Open lead</a>
         {nextPendingFollowUp(item.lead.followUps ?? []) ? <button className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-700" onClick={() => void completeNext(item.lead)} type="button">Complete</button> : null}
+        </div>
       </div>)}</div>
       {visibleLeads.length > visibleLimit ? <button className="m-4 rounded-lg border border-slate-200 px-4 py-2 text-sm font-bold" onClick={() => setVisibleLimit((limit) => limit + 50)} type="button">Show more ({visibleLimit} of {visibleLeads.length})</button> : null}
       {loadStatus === "loading" ? <p className="p-5 text-sm text-slate-500" role="status">Loading leads…</p> : null}

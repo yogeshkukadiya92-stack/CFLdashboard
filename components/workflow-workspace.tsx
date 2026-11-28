@@ -82,7 +82,7 @@ export function WorkflowWorkspace() {
   }
   if (selectedId) return <Editor fullScreen onOpenWorkflow={setSelectedId} initialWorkflowId={selectedId} key={selectedId} onExit={() => { setSelectedId(null); setOffset(0); setRefresh(value=>value+1); }} />;
 
-  return <div className="flex h-dvh flex-col overflow-hidden bg-[#f6f8fa] text-slate-900">
+  return <div className="cfl-workflow-workspace flex h-dvh flex-col overflow-hidden bg-[#f6f8fa] text-slate-900">
     <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-7">
       <div className="flex min-w-0 items-center gap-3"><Link aria-label="Back to dashboard" className="rounded-xl p-2 text-slate-500 hover:bg-slate-100" href="/workflows"><ArrowLeft className="size-5" /></Link><span className="grid size-10 place-items-center rounded-xl bg-emerald-600 text-white"><Workflow className="size-5" /></span><div><h1 className="text-base font-bold">Workflows</h1><p className="text-xs text-slate-500">Your automation workspace</p></div></div>
       <button className="workflow-button-primary" onClick={event=>openNew(event.currentTarget)} type="button"><Plus className="size-4" /><span>New Workflow</span></button>

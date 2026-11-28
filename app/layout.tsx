@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { LiveDataReset } from "@/components/live-data-reset";
 import "./globals.css";
 
@@ -6,6 +6,9 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://coachforlife.cflb.in"),
   title: "Coach For Life",
   description: "Coach For Life",
+  applicationName: "Coach For Life",
+  appleWebApp: { capable: true, statusBarStyle: "default", title: "CFL" },
+  icons: { apple: "/icons/apple-touch-icon.png" },
   openGraph: {
     title: "Coach For Life",
     description: "Coach For Life",
@@ -26,6 +29,13 @@ export const metadata: Metadata = {
     description: "Coach For Life",
     images: ["/brand/coach-for-life-logo-horizontal.png"]
   }
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#059669"
 };
 
 export default function RootLayout({

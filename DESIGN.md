@@ -54,7 +54,7 @@ CFL OS should feel like a well-run workshop registration desk: a clear roster, a
 - **Audience and primary job:** CFL administrators and operations staff create workshops, manage registrations, confirm attendance, and follow up with participants.
 - **Target market and evidence:** India-first operations are reflected by `en-IN` number/date formatting, INR values, and the `Asia/Kolkata` domain timezone in the implementation. `docs/product-architecture.md` defines the broader workshop, CRM, payment, and reporting scope.
 - **Locales and language policy:** The maintained admin UI is English. Data formatting uses Indian conventions where the domain requires it. UI copy remains plain, short, and action-led.
-- **Usage scene:** Frequent desktop work with large tables, quick scanning, and occasional narrow-screen access. Density is intentional because operators compare many registrations in one session.
+- **Usage scene:** Desktop comparison work and daily phone-based sales/attendance work. Desktop density is intentional; phone layouts prioritize readable records and thumb-sized actions.
 - **Register:** Product/admin for authenticated routes; branded public registration routes may be more expressive while retaining the same logo and semantic palette.
 - **Memorable signature:** A slim operational status rail that puts live counts beside the controls they affect.
 - **Restraint:** Forms, filters, tables, dialogs, and destructive actions use familiar patterns. Only one primary action is emphasized in each decision area.
@@ -73,7 +73,13 @@ Inter with system fallbacks is the canonical UI and data face. Page headings use
 
 ## Layout
 
-Authenticated screens use a 1600px maximum workspace with a persistent desktop sidebar and compact 12px section rhythm. Controls default to 36px high on desktop and 40px on narrow screens. Dense tables own their horizontal and vertical overflow inside the table panel; page or dialog shells must not clip sibling forms.
+Authenticated screens use a 1600px maximum workspace with a persistent desktop sidebar and compact 12px section rhythm. Controls default to 36px high on desktop and at least 44px on phones. Phone inputs use 16px text to avoid iOS focus zoom while preserving pinch zoom. Dense tables own their horizontal and vertical overflow inside the table panel; page or dialog shells must not clip sibling forms.
+
+Below 1024px, a safe-area-aware bottom bar exposes permission-filtered primary destinations and a More menu. The navigation drawer traps focus, makes background chrome/content inert, supports Escape/backdrop dismissal, locks background scrolling, and restores the opening control. At desktop widths, navigation remains persistent and the bottom bar is removed.
+
+CRM Today uses a two-column action grid below 768px so each lead's identity and actions stay together. Date filters fit two labeled columns; other filters stack. Data comparison tables retain every column and show a swipe hint on phones. Modal forms use the dynamic viewport height and internal scrolling.
+
+The app manifest supports standalone home-screen launch, with normal, maskable and Apple icons. Offline behavior is deliberately network-first: only a public reconnect page is cached by the service worker, never authenticated HTML, API responses or customer records. Existing page-owned local storage behavior is unchanged.
 
 Workshop response dialogs and attendance rosters use the same fixed-density sequence: context/actions, a slim status rail, dataset controls, and the table viewport. The remaining space belongs to the records rather than spacer cards. On narrow screens, toolbars reflow and genuine data tables scroll horizontally rather than silently dropping fields.
 

@@ -240,7 +240,7 @@ export default function WorkshopTagPage() {
               </p>
             </div>
 
-            <label className="relative block min-w-[280px] max-w-md flex-1">
+            <label className="relative block w-full min-w-0 max-w-md flex-1 sm:min-w-[280px]">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
               <input
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-3 text-sm font-semibold outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-100"
