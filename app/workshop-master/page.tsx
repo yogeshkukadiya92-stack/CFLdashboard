@@ -850,6 +850,32 @@ export default function WorkshopMasterPage() {
   }
 
   const [recoveringCrm, setRecoveringCrm] = useState(false);
+  const [crmLabels, setCrmLabels] = useState<Record<string, string>>({});
+  const [crmRefresh, setCrmRefresh] = useState(0);
+  useEffect(() => {
+    setCrmLabels({});
+    if (!showParticipants || !selectedWorkshopId) return;
+    const controller = new AbortController();
+    let busy = false;
+    async function refresh() {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const response = await fetch(`/api/admin/registration-sales-assignment?workshopId=${encodeURIComponent(selectedWorkshopId!)}`, {
+          cache: "no-store", signal: controller.signal
+        });
+        if (!response.ok) throw new Error("CRM unavailable");
+        const labels = await response.json();
+        if (!controller.signal.aborted) setCrmLabels(labels);
+      } catch {
+        if (!controller.signal.aborted) setCrmLabels({});
+      } finally { busy = false; }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [showParticipants, selectedWorkshopId, crmRefresh]);
+
   async function recoverWorkshopCrm() {
     if (!selectedWorkshop || recoveringCrm) return;
     setRecoveringCrm(true);
@@ -860,6 +886,7 @@ export default function WorkshopMasterPage() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Recovery failed");
+      setCrmRefresh(value => value + 1);
       setResponseSalesMessage(result.busy ? "Recovery is already running. Refresh shortly." :
         `CRM recovery: ${result.assigned} assigned, ${result.pending} pending, ${result.failed} failed (${result.checked} checked). Batches process up to 100 registrations.`);
       const refreshed = await fetch("/api/registrations/live", { cache: "no-store" });
@@ -889,6 +916,7 @@ export default function WorkshopMasterPage() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not assign selected responses.");
+      setCrmRefresh(value => value + 1);
       setResponseSalesMessage(`${result.assigned} lead${result.assigned === 1 ? "" : "s"} assigned to ${result.salesPersonName}.${result.created ? ` ${result.created} new CRM lead${result.created === 1 ? "" : "s"} created.` : ""}`);
       setSelectedParticipantIds((current) => current.filter((id) => !ids.includes(id)));
     } catch (error) {
@@ -3062,9 +3090,9 @@ export default function WorkshopMasterPage() {
 
               {showParticipants ? (
                 <div className="flex min-h-0 flex-1 flex-col bg-white">
-                  {selectedWorkshop?.transferLeadToCrm && selectedParticipants.some(entry => entry.crmAssignmentStatus !== "assigned") ? (
+                  {selectedWorkshop?.transferLeadToCrm && selectedParticipants.some(entry => crmLabels[entry.id] && !crmLabels[entry.id].startsWith("Assigned ·")) ? (
                     <div role="alert" className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
-                      CRM assignment: {selectedParticipants.filter(entry => entry.crmAssignmentStatus === "failed").length} need attention · {selectedParticipants.filter(entry => !entry.crmAssignmentStatus || entry.crmAssignmentStatus === "pending").length} pending verification/assignment. Automatic recovery checks every 5 minutes. See each response for details.
+                      Automatic CRM recovery checks every 5 minutes. See each response for its current assignment.
                       <button type="button" disabled={recoveringCrm} onClick={() => void recoverWorkshopCrm()} className="ml-2 underline disabled:opacity-50">{recoveringCrm ? "Recovering…" : "Check and recover now"}</button>
                     </div>
                   ) : null}
@@ -3282,12 +3310,10 @@ export default function WorkshopMasterPage() {
                             <p className="mt-0.5 max-w-[180px] truncate text-[10px] text-slate-500" title={entry.email || "No email provided"}>{entry.email || "No email"}</p>
                           </td>
                           <td className="min-w-[165px] px-2.5 py-2.5">
-                            {selectedWorkshop?.transferLeadToCrm ? <>
-                              <span className={`rounded-full px-2 py-1 text-[10px] font-black ${entry.crmAssignmentStatus === "assigned" ? "bg-emerald-50 text-emerald-700" : entry.crmAssignmentStatus === "failed" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>
-                                {entry.crmAssignmentStatus === "assigned" ? `Assigned · ${entry.crmSalesPersonName || "Existing owner"}` : entry.crmAssignmentStatus === "failed" ? "Assignment needs attention" : "Pending assignment"}
-                              </span>
-                              <p className="mt-1 max-w-[200px] whitespace-normal text-[10px] text-slate-500">{entry.crmAssignmentReason || "Automatic assignment check scheduled."}</p>
-                            </> : <span className="text-xs text-slate-400">CRM transfer off</span>}
+                            <span className={`rounded-full px-2 py-1 text-[10px] font-black ${crmLabels[entry.id]?.startsWith("Assigned ·") ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+                              {crmLabels[entry.id] || "Assignment unverified"}
+                            </span>
+                            {entry.crmAssignmentStatus === "failed" && !crmLabels[entry.id]?.startsWith("Assigned ·") && <p className="mt-1 text-xs text-rose-700">{entry.crmAssignmentReason}</p>}
                           </td>
                           <td className="min-w-[86px] px-2.5 py-2.5">{entry.city || "-"}</td>
                           <td className="px-2.5 py-2.5"><RegistrationSourceBadge source={entry.source} /></td>

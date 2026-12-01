@@ -7,6 +7,32 @@ import type { Lead, RegistrationEntry } from "@/lib/types";
 export const runtime = "nodejs";
 
 // /api/admin routes require the master admin session in proxy.ts.
+export async function GET(request: Request) {
+  const workshopId = new URL(request.url).searchParams.get("workshopId");
+  if (!workshopId) return NextResponse.json({ error: "Workshop required." }, { status: 400 });
+  const db = getDbPool();
+  if (!db) return NextResponse.json({ error: "CRM unavailable." }, { status: 503 });
+  const [leads, registrations] = await Promise.all([
+    db.query<{ mobile: string; owner: string }>(`SELECT l->>'mobile' AS mobile,
+      COALESCE(NULLIF(l->>'assignedTo',''), l->>'assignedSalesPersonId','') AS owner
+      FROM app_state, LATERAL jsonb_array_elements(leads) l WHERE app_state.id=1`),
+    db.query<{ external_id: string; mobile: string }>(
+      "SELECT external_id, payload->>'mobile' AS mobile FROM cfl_registration_records WHERE workshop_id=$1", [workshopId])
+  ]);
+  const owners = new Map<string, string | null>();
+  for (const lead of leads.rows) {
+    const key = normalizeLeadMobile(lead.mobile);
+    if (key) owners.set(key, owners.has(key) ? null : lead.owner);
+  }
+  const assignments = Object.fromEntries(registrations.rows.map(row => {
+    const owner = owners.get(normalizeLeadMobile(row.mobile));
+    const label = owner === null ? "Duplicate CRM leads" : owner === undefined ? "No CRM lead" :
+      owner ? `Assigned · ${owner}` : "Unassigned";
+    return [row.external_id, label];
+  }));
+  return NextResponse.json(assignments, { headers: { "Cache-Control": "no-store" } });
+}
+
 export async function PATCH(request: Request) {
   const database = getDbPool();
   if (!database) return NextResponse.json({ error: "Database is required to assign registrations." }, { status: 503 });
