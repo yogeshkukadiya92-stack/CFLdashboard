@@ -1,3 +1,4 @@
+import { dashboardJson } from "@/lib/dashboard-response";
 import { NextRequest, NextResponse } from "next/server";
 import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
 import { listMfwWorkshops } from "@/lib/mfw-registration";
@@ -10,7 +11,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
-    return NextResponse.json({ workshops: await listMfwWorkshops() });
+    return dashboardJson(request, { workshops: await listMfwWorkshops() });
   } catch (error) {
     return NextResponse.json({
       error: error instanceof Error ? error.message : "Could not load MFW workshops."

@@ -1,3 +1,4 @@
+import { dashboardJson } from "@/lib/dashboard-response";
 import { NextResponse } from "next/server";
 import { addSessionParticipant, bookParticipantMeeting, createSalesSession, getLeadSalesHistory, listSalesSessions, saveParticipantScorecard } from "@/lib/crm-sales-db";
 import { extractPreQualification, SCORECARD_CONFIG, type PreQualificationInput, type ScorecardInput } from "@/lib/crm-scorecard";
@@ -22,7 +23,7 @@ function validPreQualification(value: unknown): value is PreQualificationInput {
 }
 
 export async function GET(request: Request) {
-  try { const params = new URL(request.url).searchParams; const leadId=params.get("leadId"); return NextResponse.json(leadId ? await getLeadSalesHistory(leadId) : await listSalesSessions(params.get("sessionId") || undefined)); }
+  try { const params = new URL(request.url).searchParams; const leadId=params.get("leadId"); return dashboardJson(request, leadId ? await getLeadSalesHistory(leadId) : await listSalesSessions(params.get("sessionId") || undefined)); }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to load sessions." }, { status: 503 }); }
 }
 

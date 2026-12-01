@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "fs/promises";
 import path from "path";
-import { getAppState, isDbEnabled, saveAppState } from "@/lib/db";
+import { getIntegrationState, isDbEnabled, saveAppState } from "@/lib/db";
 import { resolveRazorpayConfig } from "@/lib/razorpay-config";
 
 export { resolveRazorpayConfig } from "@/lib/razorpay-config";
@@ -55,7 +55,7 @@ function normalizeSettings(input: Partial<IntegrationSettings> | null | undefine
 export async function getIntegrationSettings() {
   if (await isDbEnabled()) {
     try {
-      const state = await getAppState();
+      const state = await getIntegrationState();
       return normalizeSettings(state?.integrations as Partial<IntegrationSettings> | undefined);
     } catch {
       return readFallbackSettings();

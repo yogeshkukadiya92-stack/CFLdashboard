@@ -337,7 +337,7 @@ function ApplyCouponWorkflow() {
     }
 
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, []);
 
   useEffect(() => {
@@ -566,7 +566,7 @@ function ReCheckFailedPaymentWorkflow() {
 
   useEffect(() => {
     loadData();
-    hydrateLiveState().then(loadData);
+    hydrateLiveState(loadData);
   }, []);
 
   const filtered = useMemo(() => {
@@ -718,7 +718,7 @@ function ManualClientPartPaymentWorkflow() {
     }
 
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, []);
 
   const matchedRegs = useMemo(() => {
@@ -1671,7 +1671,7 @@ function MergeClientWorkflow() {
     }
 
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, []);
 
   const retainResults = filterMergeClients(clients, retainQuery, removeClient?.id);
@@ -1819,7 +1819,7 @@ function ManualClientRegistrationWorkflow() {
     }
 
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, []);
 
   // Close the suggestion list when clicking anywhere outside the combobox.

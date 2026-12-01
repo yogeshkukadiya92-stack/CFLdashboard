@@ -1,5 +1,6 @@
 "use client";
 
+import { readDashboardJson } from "./dashboard-read.ts";
 import { cacheCrmDashboard, readCrmDashboard } from "./crm-dashboard-cache.ts";
 
 export const LIVE_STATE_STORAGE_KEYS = {
@@ -87,17 +88,22 @@ function hasLocalObjectData(key: string) {
 
 export async function fetchLiveState(): Promise<LiveState | null> {
   try {
-    const response = await fetch("/api/state", { cache: "no-store" });
-    if (!response.ok) return null;
-    return (await response.json()) as LiveState;
+    return await readDashboardJson<LiveState>("/api/state");
   } catch {
     return null;
   }
 }
 
-export async function hydrateLiveState(): Promise<LiveState | null> {
+let lastHydratedState: LiveState | null = null;
+
+export async function hydrateLiveState(onDataChanged?: () => void): Promise<LiveState | null> {
+  const before = lastHydratedState;
   const state = await fetchLiveState();
   if (!state?.dbEnabled) return state;
+  if (state === lastHydratedState) {
+    if (state !== before) onDataChanged?.();
+    return state;
+  }
 
   const localPatch: LiveStatePatch = {};
   const repairPatch: LiveStatePatch = {};
@@ -122,17 +128,20 @@ export async function hydrateLiveState(): Promise<LiveState | null> {
     }
   });
   writeLiveStateToLocalStorage(localPatch);
+  lastHydratedState = state;
 
   if (Object.keys(repairPatch).length > 0) {
     void saveLiveState(repairPatch);
   }
 
+  onDataChanged?.();
   return state;
 }
 
 export type LiveStateSaveResult = { ok: true } | { ok: false; error: string };
 
 export async function saveLiveStateResult(patch: LiveStatePatch): Promise<LiveStateSaveResult> {
+  lastHydratedState = null;
   writeLiveStateToLocalStorage(patch);
   try {
     const response = await fetch("/api/state", {
@@ -257,13 +266,17 @@ export async function savePublicRegistration(registration: unknown, _registratio
 
 // A scoped, read-only fetch avoids the legacy full-state hydration/repair path.
 export async function fetchLeadManagementState(signal?: AbortSignal): Promise<LiveState> {
-  const response = await fetch("/api/state?scope=lead-management", {
-    cache: "no-store", signal: signal ?? AbortSignal.timeout(20_000)
-  });
-  if (!response.ok) throw new Error("Could not load leads. Please retry.");
-  const state = await response.json() as LiveState;
+  const state = await readDashboardJson<LiveState>("/api/state?scope=lead-management&section=list", signal ?? AbortSignal.timeout(20_000));
   if (!state.dbEnabled || state.error || !Array.isArray(state.leads)) {
     throw new Error("Lead data is unavailable. Please retry.");
   }
   return state;
+}
+
+export async function fetchLeadActionData(section: "clients" | "workshops"): Promise<LiveState> {
+  const data = await readDashboardJson<LiveState>(`/api/state?scope=lead-management&section=${section}`, AbortSignal.timeout(20_000));
+  if (!data.dbEnabled || !Array.isArray(data[section]) || (section === "workshops" && !Array.isArray(data.attendanceSessions))) {
+    throw new Error("Lead details are unavailable. Please retry.");
+  }
+  return data;
 }

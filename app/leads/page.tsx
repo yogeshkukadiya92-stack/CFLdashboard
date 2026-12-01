@@ -9,7 +9,7 @@ import { latestLeadCallStatus, normalizeCallStatus } from "@/lib/lead-call-statu
 import { AdminPlatformShell } from "@/components/admin-platform-shell";
 import { ConfirmDialog } from "@/components/dashboard/confirm-dialog";
 import { createLeadActivity, createLeadId, nextPendingFollowUp, normalizeLead, normalizeLeadMobile } from "@/lib/lead-utils";
-import { fetchLeadManagementState, saveLiveState, writeLiveStateToLocalStorage } from "@/lib/live-state";
+import { fetchLeadActionData, fetchLeadManagementState, saveLiveState, writeLiveStateToLocalStorage } from "@/lib/live-state";
 import type { AttendanceSession, Lead, LeadFollowUp, LeadPriority, LeadStage } from "@/lib/types";
 import { resolveSmartLeadAssignment, type WorkshopLeadAssignmentRule } from "@/lib/workshop-lead-assignment";
 import { findSalesPersonByCode, salesPersonCodeFromId } from "@/lib/sales-person-code";
@@ -84,7 +84,8 @@ export default function LeadsPage() {
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
   const workshopTagFilter = useWorkshopTagFilter(workshops);
   const [attendanceSessions, setAttendanceSessions] = useState<AttendanceSession[]>([]);
-  const [clients, setClients] = useState<ClientRecord[]>([]);
+  const [workshopsLoaded, setWorkshopsLoaded] = useState(false);
+  const [loadingWorkshops, setLoadingWorkshops] = useState(false);
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState<string>("All");
   const [sourceFilter, setSourceFilter] = useState("");
@@ -125,9 +126,6 @@ export default function LeadsPage() {
       if (disposed) return;
       setLeads(state.leads!.map(normalizeLead));
       setSalesPeople((state.salesPeople as SalesPerson[] ?? []).filter((person) => person.isActive !== false));
-      setWorkshops(state.workshops as Workshop[] ?? []);
-      setAttendanceSessions((state.attendanceSessions as AttendanceSession[] ?? []).filter(session => session.published));
-      setClients(state.clients as ClientRecord[] ?? []);
     }).catch(() => {
       if (!disposed) setLoadError("Could not load leads. Please retry.");
     }).finally(() => {
@@ -140,7 +138,8 @@ export default function LeadsPage() {
   useEffect(() => { setPage(1); }, [search, stageFilter, sourceFilter, ownerFilter, scope, dateType, fromDate, toDate]);
 
   const selectedLead = leads.find((lead) => lead.id === selectedId) ?? null;
-  const todayCount = leads.filter((lead) => isToday(lead.createdAt)).length;
+  const today = kolkataDay(Date.now());
+  const todayCount = leads.filter((lead) => (kolkataDay(Date.parse(lead.createdAt)) === today)).length;
   const overdueCount = leads.filter(hasOverdueFollowUp).length;
   const unassignedCount = leads.filter((lead) => !lead.assignedTo && !["Won", "Lost"].includes(lead.stage)).length;
   const blockedCount = leads.filter((lead) => lead.blocked).length;
@@ -157,13 +156,14 @@ export default function LeadsPage() {
     return [...options].map(([value, label]) => ({ value, label }));
   }, [leads]);
 
+  const sortedLeads = useMemo(() => newestFirstByCreatedAt(leads), [leads]);
   const filteredLeads = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return newestFirstByCreatedAt(leads.filter((lead) => {
+    return sortedLeads.filter((lead) => {
       if (sourceFilter && lead.source !== sourceFilter) return false;
       if (stageFilter.startsWith("call:") ? latestLeadCallStatus(lead) !== stageFilter.slice(5) : stageFilter !== "All" && lead.stage !== stageFilter) return false;
       if (ownerFilter !== "All" && (ownerFilter === "Unassigned" ? Boolean(lead.assignedTo) : lead.assignedTo !== ownerFilter)) return false;
-      if (scope === "today" && !isToday(lead.createdAt)) return false;
+      if (scope === "today" && !(kolkataDay(Date.parse(lead.createdAt)) === today)) return false;
       if (scope === "overdue" && !hasOverdueFollowUp(lead)) return false;
       if (scope === "unassigned" && (lead.assignedTo || ["Won", "Lost"].includes(lead.stage))) return false;
       if (scope === "blocked" && !lead.blocked) return false;
@@ -173,8 +173,8 @@ export default function LeadsPage() {
       if (!query) return true;
       return [lead.name, lead.mobile, lead.email, lead.city, lead.source, lead.interest, lead.assignedTo, ...(lead.tags ?? [])]
         .some((value) => String(value ?? "").toLowerCase().includes(query));
-    }));
-  }, [dateType, fromDate, leads, ownerFilter, scope, search, sourceFilter, stageFilter, toDate]);
+    });
+  }, [today, dateType, fromDate, sortedLeads, ownerFilter, scope, search, sourceFilter, stageFilter, toDate]);
 
   const pageCount = Math.max(1, Math.ceil(filteredLeads.length / 100));
   const currentPage = Math.min(page, pageCount);
@@ -338,7 +338,33 @@ export default function LeadsPage() {
     updateLead(lead.id, { followUps, nextFollowUp: nextPendingFollowUp(followUps)?.dueAt ?? "" }, { message: "Follow-up completed.", type: "follow_up" });
   }
 
+  async function openWorkshopAction(action: "create" | "import") {
+    if (!workshopsLoaded) {
+      setLoadingWorkshops(true);
+      try {
+        const data = await fetchLeadActionData("workshops");
+        setWorkshops(data.workshops as Workshop[]);
+        setAttendanceSessions((data.attendanceSessions as AttendanceSession[]).filter(session => session.published));
+        setWorkshopsLoaded(true);
+      } catch {
+        setMessage("Could not load workshops. Please retry.");
+        return;
+      } finally {
+        setLoadingWorkshops(false);
+      }
+    }
+    if (action === "create") setCreateOpen(true);
+    else setImportOpen(true);
+  }
+
   async function convertToClient(lead: Lead) {
+    let clients: ClientRecord[];
+    try {
+      clients = (await fetchLeadActionData("clients")).clients as ClientRecord[];
+    } catch {
+      setMessage("Could not load clients. Please retry.");
+      return;
+    }
     const existing = clients.find((client) => normalizeLeadMobile(client.mobile) === normalizeLeadMobile(lead.mobile));
     let clientId = existing?.id ?? Date.now();
     if (!existing) {
@@ -368,7 +394,6 @@ export default function LeadsPage() {
         setMessage(error instanceof Error ? `${error.message} Saved to local client list.` : "Saved to local client list.");
       }
       const nextClients = [client, ...clients];
-      setClients(nextClients);
       await saveLiveState({ clients: nextClients });
     }
     updateLead(lead.id, { convertedClientId: String(clientId), stage: "Won" }, { message: `Converted to client #${clientId}.`, type: "conversion" });
@@ -492,9 +517,9 @@ export default function LeadsPage() {
               </div>
               <button className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-black text-slate-700 hover:bg-slate-50" onClick={exportCsv} type="button"><Download className="size-4" />Export</button>
               <button className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-black text-indigo-700 hover:bg-indigo-100" onClick={downloadImportSample} type="button"><Download className="size-4" />Download Sample</button>
-              <button className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-black text-slate-700 hover:bg-slate-50" onClick={() => { setImportWorkshopId(""); setImportFile(null); setImportError(""); setImportOpen(true); }} type="button"><Upload className="size-4" />Import</button>
+              <button className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-black text-slate-700 hover:bg-slate-50" disabled={loadingWorkshops} onClick={() => { setImportWorkshopId(""); setImportFile(null); setImportError(""); void openWorkshopAction("import"); }} type="button"><Upload className="size-4" />Import</button>
               <button className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-black text-emerald-700 hover:bg-emerald-100" onClick={() => setPasteOpen(true)} type="button"><Upload className="size-4" />Paste Excel Data</button>
-              <button className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-black text-white hover:bg-emerald-700" onClick={() => setCreateOpen(true)} type="button"><Plus className="size-4" />Add Lead</button>
+              <button className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-black text-white hover:bg-emerald-700" disabled={loadingWorkshops} onClick={() => void openWorkshopAction("create")} type="button"><Plus className="size-4" />Add Lead</button>
             </fieldset>
           </div>
 
@@ -641,8 +666,12 @@ function ModeButton({ active, icon: Icon, label, onClick }: { active: boolean; i
 function Field({ children, label }: { children: React.ReactNode; label: string }) { return <label className="block"><span className="mb-2 block text-xs font-black uppercase text-slate-500">{label}</span>{children}</label>; }
 function formatMobile(value: string) { const digits = normalizeLeadMobile(value); return digits.length === 10 ? `+91 ${digits.slice(0, 5)} ${digits.slice(5)}` : value || "-"; }
 function formatInr(value: number) { return `INR ${value.toLocaleString("en-IN")}`; }
-function formatDateTime(value: string) { const date = new Date(value); return Number.isNaN(date.getTime()) ? "-" : date.toLocaleString("en-IN", { day: "2-digit", hour: "2-digit", hour12: true, minute: "2-digit", month: "short", year: "numeric" }); }
-function isToday(value: string) { const date = new Date(value); const now = new Date(); return !Number.isNaN(date.getTime()) && date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) === now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); }
+const leadDateFormatter = new Intl.DateTimeFormat("en-IN", { day: "2-digit", hour: "2-digit", hour12: true, minute: "2-digit", month: "short", year: "numeric" });
+function formatDateTime(value: string) { const date = new Date(value); return Number.isNaN(date.getTime()) ? "-" : leadDateFormatter.format(date); }
+function kolkataDay(timestamp: number) {
+  return Math.floor((timestamp + 330 * 60_000) / 86_400_000);
+}
+
 function hasOverdueFollowUp(lead: Lead) { const followUp = nextPendingFollowUp(lead.followUps ?? []); return Boolean(followUp && new Date(followUp.dueAt).getTime() < Date.now() && !["Won", "Lost"].includes(lead.stage)); }
 function toLocalInputValue(date: Date) { const offset = date.getTimezoneOffset(); return new Date(date.getTime() - offset * 60_000).toISOString().slice(0, 16); }
 function download(content: string, filename: string) { const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = filename; anchor.click(); URL.revokeObjectURL(url); }

@@ -1,3 +1,4 @@
+import { dashboardJson } from "@/lib/dashboard-response";
 import { listCrmRegistrations, upsertLiveRegistration } from "@/lib/crm-db";
 import { isDbEnabled } from "@/lib/db";
 import { NextResponse } from "next/server";
@@ -16,7 +17,7 @@ export async function GET(request: Request) {
       status: params.get("status") ?? "",
       workshopId: params.get("workshopId") ?? ""
     });
-    return NextResponse.json({ dbEnabled: true, ...result });
+    return dashboardJson(request, { dbEnabled: true, ...result });
   } catch {
     return NextResponse.json({ dbEnabled: true, error: "Failed to load registrations." }, { status: 500 });
   }

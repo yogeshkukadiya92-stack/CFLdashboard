@@ -26,12 +26,12 @@ export default function CrmSessionsPage() {
 
   const loadSessions = useCallback(async () => {
     setError("");
-    try { const response = await fetch("/api/crm/sales-sessions", { cache: "no-store" }); const data = await response.json(); if (!response.ok) throw new Error(data.error); setSessions(data.sessions || []); }
+    try { const response = await fetch("/api/crm/sales-sessions", { cache: "no-cache" }); const data = await response.json(); if (!response.ok) throw new Error(data.error); setSessions(data.sessions || []); }
     catch (e) { setError(e instanceof Error ? e.message : "Unable to load sessions."); }
   }, []);
   const loadDetail = useCallback(async (id: string) => {
     setBusy(true); setError("");
-    try { const response = await fetch(`/api/crm/sales-sessions?sessionId=${encodeURIComponent(id)}`, { cache: "no-store" }); const data = await response.json(); if (!response.ok) throw new Error(data.error); setDetail(data); }
+    try { const response = await fetch(`/api/crm/sales-sessions?sessionId=${encodeURIComponent(id)}`, { cache: "no-cache" }); const data = await response.json(); if (!response.ok) throw new Error(data.error); setDetail(data); }
     catch (e) { setError(e instanceof Error ? e.message : "Unable to load session."); } finally { setBusy(false); }
   }, []);
 

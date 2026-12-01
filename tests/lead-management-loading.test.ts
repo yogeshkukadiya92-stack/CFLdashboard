@@ -15,7 +15,7 @@ test("lead loading requests only the CRM scope and never writes browser state ba
   try {
     const state = await fetchLeadManagementState();
     assert.deepEqual(state.leads, [{ id: "lead-1" }]);
-    assert.deepEqual(calls, ["/api/state?scope=lead-management"]);
+    assert.deepEqual(calls, ["/api/state?scope=lead-management&section=list"]);
   } finally { globalThis.fetch = previous; }
 });
 

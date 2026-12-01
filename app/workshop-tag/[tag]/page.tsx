@@ -55,7 +55,7 @@ export default function WorkshopTagPage() {
       setRegistrations(readLocalArray<RegistrationEntry>(REGISTRATION_STORAGE_KEY));
     }
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
 
     const handleStorage = (event: StorageEvent) => {
       if (event.key === WORKSHOP_STORAGE_KEY || event.key === REGISTRATION_STORAGE_KEY) {

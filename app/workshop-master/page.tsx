@@ -23,6 +23,7 @@ import { WorkshopCohortCompare } from "@/components/workshop-cohort-compare";
 import { MultiWorkshopOverlap } from "@/components/multi-workshop-overlap";
 import { normalizeCoreFieldRequirements } from "@/lib/builder-field-normalization";
 import { AlertCircle, Archive, ArrowDown, ArrowUp, BarChart3, Bold, CalendarDays, Check, CheckSquare, ChevronDown, Circle, Copy, Download, Edit3, ExternalLink, Eye, EyeOff, Files, Heading, Image, Italic, LayoutList, Link2, List, ListOrdered, Mail, MessageCircle, Monitor, Palette, PhoneCall, Plus, QrCode, RefreshCw, Route, Save, Search, Share2, Smartphone, Sparkles, Tag, Trash2, Type, Underline, Upload, UsersRound, X } from "lucide-react";
+import { readDashboardJson } from "@/lib/dashboard-read";
 import { hydrateLiveState, readLocalArray, readLocalObject, saveLiveState, saveLiveStateResult, writeLocalCache } from "@/lib/live-state";
 import { buildRegistrationUrl, normalizeBaseUrl } from "@/lib/registration-url";
 import { publicFormSlug } from "@/lib/public-slug";
@@ -192,7 +193,7 @@ function defaultBuilderFields(): BuilderField[] {
 
 export default function WorkshopMasterPage() {
   const [statusOptions, setStatusOptions] = useState<IntroductionStatus[]>(defaultIntroductionStatuses);
-  useEffect(() => { fetch("/api/admin/callflow-content", { cache: "no-store" }).then(response => response.ok ? response.json() : null).then(data => { if (Array.isArray(data?.introductionStatuses)) setStatusOptions(data.introductionStatuses); }).catch(() => {}); }, []);
+  useEffect(() => { fetch("/api/admin/callflow-content", { cache: "no-cache" }).then(response => response.ok ? response.json() : null).then(data => { if (Array.isArray(data?.introductionStatuses)) setStatusOptions(data.introductionStatuses); }).catch(() => {}); }, []);
   const [showData, setShowData] = useState(true);
   const [showManualEntry, setShowManualEntry] = useState(false);
   const [savingManualEntry, setSavingManualEntry] = useState(false);
@@ -204,7 +205,7 @@ export default function WorkshopMasterPage() {
   const [tag, setTag] = useState("");
   const [tagPolicies, setTagPolicies] = useState<TagPolicy[]>([]);
   useEffect(() => {
-    void fetch("/api/settings/tag-features", {cache:"no-store"}).then(async response => {
+    void fetch("/api/settings/tag-features", {cache:"no-cache"}).then(async response => {
       if (response.ok) setTagPolicies(await response.json());
     }).catch(() => {});
   }, []);
@@ -413,7 +414,7 @@ export default function WorkshopMasterPage() {
     }
 
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, []);
 
   useEffect(() => {
@@ -425,7 +426,7 @@ export default function WorkshopMasterPage() {
   useEffect(() => {
     let cancelled = false;
     let inFlight = false;
-    let etag = "";
+    let previousRegistrations: RegistrationEntry[] | undefined;
 
     function loadRegistrationsFromStorage(event?: StorageEvent) {
       if (event && event.key !== REGISTRATION_STORAGE_KEY) return;
@@ -436,14 +437,9 @@ export default function WorkshopMasterPage() {
       if (cancelled || inFlight || document.hidden) return;
       inFlight = true;
       try {
-        const response = await fetch("/api/registrations/live", {
-          cache: "no-store",
-          headers: etag ? { "If-None-Match": etag } : undefined
-        });
-        if (response.status === 304 || !response.ok || cancelled) return;
-        const state = await response.json() as { dbEnabled?: boolean; registrations?: RegistrationEntry[] };
-        if (!state.dbEnabled || !Array.isArray(state.registrations)) return;
-        etag = response.headers.get("etag") ?? "";
+        const state = await readDashboardJson<{ dbEnabled?: boolean; registrations?: RegistrationEntry[] }>("/api/registrations/live");
+        if (cancelled || !state.dbEnabled || !Array.isArray(state.registrations) || previousRegistrations === state.registrations) return;
+        previousRegistrations = state.registrations;
         writeLocalCache(REGISTRATION_STORAGE_KEY, state.registrations);
         setRegistrations(state.registrations);
       } catch {
@@ -670,7 +666,7 @@ export default function WorkshopMasterPage() {
     setMfwLoading(true);
     setMfwError("");
     try {
-      const response = await fetch("/api/integrations/mfw/workshops", { cache: "no-store" });
+      const response = await fetch("/api/integrations/mfw/workshops", { cache: "no-cache" });
       const result = await response.json().catch(() => ({})) as { error?: string; workshops?: Array<{ id: string; title: string }> };
       if (!response.ok) throw new Error(result.error || "Could not load MFW workshops.");
       setMfwWorkshops(Array.isArray(result.workshops) ? result.workshops : []);

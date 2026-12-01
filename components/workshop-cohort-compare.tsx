@@ -57,7 +57,7 @@ export function WorkshopCohortCompare({
 
   useEffect(() => {
     loadAttendanceFromStorage();
-    void hydrateLiveState().then(loadAttendanceFromStorage);
+    void hydrateLiveState(loadAttendanceFromStorage);
   }, []);
 
   const sourceSession = sessions.find((session) => session.id === sourceSessionId);

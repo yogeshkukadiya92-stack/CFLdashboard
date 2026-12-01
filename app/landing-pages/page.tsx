@@ -82,7 +82,7 @@ export default function LandingPagesPage() {
       setForms(readLocalArray<BuilderForm>(LIVE_STATE_STORAGE_KEYS.forms));
     }
     load();
-    void hydrateLiveState().then(load);
+    void hydrateLiveState(load);
   }, []);
 
   const deferredDraft = useDeferredValue(draft);

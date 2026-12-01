@@ -28,7 +28,7 @@ export default function LocationReport() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/admin/callflow-locations", { cache: "no-store" });
+      const response = await fetch("/api/admin/callflow-locations", { cache: "no-cache" });
       const payload = await response.json().catch(() => ({})) as Partial<LocationData> & { error?: string };
       if (!response.ok) throw new Error(payload.error || "Location activity could not be loaded.");
       setData({

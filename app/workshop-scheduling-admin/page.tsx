@@ -73,7 +73,7 @@ export default function ManageEventSchedulePage() {
     }
 
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, []);
 
   const completion = useMemo(() => {

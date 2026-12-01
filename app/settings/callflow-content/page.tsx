@@ -29,7 +29,7 @@ export default function CallFlowContentPage() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/admin/callflow-content", { cache: "no-store" });
+      const response = await fetch("/api/admin/callflow-content", { cache: "no-cache" });
       const payload = await response.json().catch(() => ({})) as Partial<Config> & { error?: string };
       if (!response.ok) throw new Error(payload.error || "CallFlow content could not be loaded.");
       setData({

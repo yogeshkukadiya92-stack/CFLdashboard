@@ -13,7 +13,7 @@ type TaskRow = { lead: Lead; task: LeadFollowUp };
 
 export default function FollowUpsPage(){
   const [leads,setLeads]=useState<Lead[]>([]); const [bucket,setBucket]=useState<Bucket>("today"); const [search,setSearch]=useState("");
-  useEffect(()=>{const load=()=>setLeads(readLocalArray<unknown>(LIVE_STATE_STORAGE_KEYS.leads).map(normalizeLead));load();void hydrateLiveState().then(load)},[]);
+  useEffect(()=>{const load=()=>setLeads(readLocalArray<unknown>(LIVE_STATE_STORAGE_KEYS.leads).map(normalizeLead));load();void hydrateLiveState(load)},[]);
   const all=useMemo(()=>leads.filter((lead)=>!lead.blocked).flatMap((lead)=>(lead.followUps??[]).map((task)=>({lead,task}))),[leads]);
   const rows=all.filter(({lead,task})=>taskBucket(task)===bucket&&[lead.name,lead.mobile,lead.assignedTo,task.note,task.type].some((v)=>String(v||"").toLowerCase().includes(search.toLowerCase()))).sort((a,b)=>new Date(a.task.dueAt).getTime()-new Date(b.task.dueAt).getTime());
   const counts={today:all.filter((x)=>taskBucket(x.task)==="today").length,overdue:all.filter((x)=>taskBucket(x.task)==="overdue").length,upcoming:all.filter((x)=>taskBucket(x.task)==="upcoming").length,done:all.filter((x)=>taskBucket(x.task)==="done").length};

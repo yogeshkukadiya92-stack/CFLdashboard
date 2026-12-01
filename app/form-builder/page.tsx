@@ -200,7 +200,7 @@ export default function FormBuilderPage() {
     }
 
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, []);
 
   useEffect(() => {

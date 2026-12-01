@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import {
   Activity,
   Archive,
@@ -522,7 +524,7 @@ export function AdminPlatformShell({
               const Icon = item.icon;
               const active = pathname === item.href;
               return (
-                <a
+                <Link prefetch={false}
                   className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-bold transition ${
                     active ? "bg-white text-slate-950" : "text-slate-300 hover:bg-white/10 hover:text-white"
                   }`}
@@ -533,7 +535,7 @@ export function AdminPlatformShell({
                     <Icon className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1">{item.label}</span>
-                </a>
+                </Link>
               );
             })}
 
@@ -587,7 +589,7 @@ export function AdminPlatformShell({
                                   {section.items.map((item) => {
                                     const active = pathname === item.href;
                                     return (
-                                      <a
+                                      <Link prefetch={false}
                                         className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px] font-bold transition ${
                                           active ? "bg-emerald-500 text-white" : "text-slate-400 hover:bg-white/10 hover:text-white"
                                         }`}
@@ -596,7 +598,7 @@ export function AdminPlatformShell({
                                       >
                                         <span className={`size-2 rounded-full border ${active ? "border-white bg-white" : "border-slate-500"}`} />
                                         <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                                      </a>
+                                      </Link>
                                     );
                                   })}
                                 </div>
@@ -608,7 +610,7 @@ export function AdminPlatformShell({
                         const Icon = item.icon;
                         const active = pathname === item.href;
                         return (
-                          <a
+                          <Link prefetch={false}
                             className={`flex items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-bold transition ${
                               active ? "bg-emerald-500 text-white" : "text-slate-400 hover:bg-white/10 hover:text-white"
                             }`}
@@ -617,7 +619,7 @@ export function AdminPlatformShell({
                           >
                             <Icon className="size-3.5" />
                             <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                          </a>
+                          </Link>
                         );
                       })}
                     </div>
@@ -632,7 +634,7 @@ export function AdminPlatformShell({
               const Icon = item.icon;
               const active = pathname === item.href;
               return (
-                <a
+                <Link prefetch={false}
                   className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-bold transition ${
                     active ? "bg-white text-slate-950" : "text-slate-300 hover:bg-white/10 hover:text-white"
                   }`}
@@ -643,7 +645,7 @@ export function AdminPlatformShell({
                     <Icon className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1">{item.label}</span>
-                </a>
+                </Link>
               );
             })}
           </nav>
@@ -659,14 +661,14 @@ export function AdminPlatformShell({
                 {description ? <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">{description}</p> : null}
               </div>
               {viewer.role === "admin" ? <div className="flex shrink-0 items-center gap-2">
-                <a aria-label="Client import and export" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-slate-950 px-3 text-white shadow-lg shadow-slate-950/15 hover:bg-slate-800" href="/manage-client" title="Client import and export">
+                <Link prefetch={false} aria-label="Client import and export" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-slate-950 px-3 text-white shadow-lg shadow-slate-950/15 hover:bg-slate-800" href="/manage-client" title="Client import and export">
                   <Import className="size-4" />
                   <span className="hidden text-xs font-black xl:inline">Clients & Import</span>
-                </a>
-                <a aria-label="Integration settings" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-emerald-800 hover:bg-emerald-100" href="/settings" title="Integration settings">
+                </Link>
+                <Link prefetch={false} aria-label="Integration settings" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-emerald-800 hover:bg-emerald-100" href="/settings" title="Integration settings">
                   <Settings className="size-4" />
                   <span className="hidden text-xs font-black xl:inline">Integrations</span>
-                </a>
+                </Link>
               </div> : null}
             </div>
           </div>

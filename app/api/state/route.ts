@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
-import { deleteLeadRecords, getAppState, getCrmDashboardState, getLeadManagementState, isDbEnabled, saveAppState } from "@/lib/db";
+import { dashboardStateVersion, deleteLeadRecords, getAppState, getCrmDashboardState, getLeadManagementState, isDbEnabled, saveAppState } from "@/lib/db";
 import { readSalesSession, SALES_SESSION_COOKIE } from "@/lib/sales-session";
 import type { Lead, SalesTeamUser } from "@/lib/types";
 
@@ -42,6 +42,27 @@ export async function GET(request: NextRequest) {
     const access = await getRequestRole(request);
     if (access.role === "none") return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     const scope = request.nextUrl.searchParams.get("scope");
+    const section = request.nextUrl.searchParams.get("section");
+    const version = access.role === "admin" && (!scope || scope === "lead-management")
+      ? await dashboardStateVersion(!scope) : null;
+    const headers = new Headers({ "Cache-Control": "private, no-store" });
+    if (version) {
+      const etag = `"state-v1-${version}"`;
+      headers.set("ETag", etag);
+      if (request.headers.get("if-none-match") === etag) return new NextResponse(null, { status: 304, headers });
+    }
+    if (scope === "lead-management" && (section === "clients" || section === "workshops")) {
+      if (access.role === "sales") {
+        const identity = await getCrmDashboardState(false);
+        if (!identity?.salesTeamUsers.some((user: SalesTeamUser) => user.id === access.session.userId && user.active)) {
+          return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+        }
+        return NextResponse.json({ dbEnabled: true, clients: [], workshops: [], attendanceSessions: [] });
+      }
+      const data = await getLeadManagementState(section);
+      if (!data) return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
+      return NextResponse.json({ dbEnabled: true, ...data }, { headers });
+    }
     const dashboardResponse = (body: unknown) => {
       const response = NextResponse.json(body, { headers: { "Cache-Control": "private, no-store" } });
       if (!request.cookies.get("cfl_crm_cache_session")?.value) response.cookies.set({ name: "cfl_crm_cache_session", value: crypto.randomUUID(), path: "/", sameSite: "lax", secure: process.env.NODE_ENV === "production" });
@@ -57,7 +78,7 @@ export async function GET(request: NextRequest) {
       if (!dashboard) return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
       return dashboardResponse({ dbEnabled: true, leads: dashboard.leads });
     }
-    const state = scope === "crm-today" ? await getCrmDashboardState() : scope === "lead-management"
+    const state = (scope === "crm-today" || (scope === "lead-management" && section === "list")) ? await getCrmDashboardState() : scope === "lead-management"
       ? await getLeadManagementState() : await getAppState();
     if (!state) return NextResponse.json({ dbEnabled: true });
     if (access.role === "sales") {
@@ -75,7 +96,7 @@ export async function GET(request: NextRequest) {
       salesTeamUsers: _privateSalesTeamUsers,
       ...publicState
     } = state;
-    return scope === "crm-today" ? dashboardResponse({ dbEnabled: true, ...publicState }) : NextResponse.json({ dbEnabled: true, ...publicState });
+    return scope === "crm-today" ? dashboardResponse({ dbEnabled: true, ...publicState }) : NextResponse.json({ dbEnabled: true, ...publicState }, { headers });
   } catch (error) {
     return NextResponse.json({ dbEnabled: true, error: "Failed to read DB state" }, { status: 500 });
   }

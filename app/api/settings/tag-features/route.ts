@@ -1,3 +1,4 @@
+import { dashboardJson } from "@/lib/dashboard-response";
 import { extractWorkshopTags, type WorkshopTagRecord } from "@/lib/workshop-tags";
 import { ensurePersistenceTable, getDbPool } from "@/lib/db";
 import { features } from "@/lib/tag-features";
@@ -9,7 +10,7 @@ async function database() {
   await db.query("CREATE TABLE IF NOT EXISTS workshop_tag_features (tag_key TEXT PRIMARY KEY, name TEXT NOT NULL, disabled JSONB NOT NULL)");
   return db;
 }
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const db = await database();
     const result = await db.query("SELECT name, disabled FROM workshop_tag_features ORDER BY name");
@@ -22,7 +23,7 @@ export async function GET() {
         if (!policies.has(key)) policies.set(key, { name, disabled: [] });
       }
     }
-    return NextResponse.json(Array.from(policies.values()).sort((a, b) => a.name.localeCompare(b.name)), { headers: { "Cache-Control": "no-store" } });
+    return dashboardJson(request, Array.from(policies.values()).sort((a, b) => a.name.localeCompare(b.name)));
   } catch {
     return NextResponse.json({error: "Could not load tag features."}, {status: 503});
   }

@@ -169,7 +169,7 @@ export default function WorkshopAttendancePage() {
 
   useEffect(() => {
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, []);
 
   const workshopTagFilter = useWorkshopTagFilter(workshops);

@@ -1,5 +1,6 @@
 "use client";
 
+import { readDashboardJson } from "@/lib/dashboard-read";
 import { AdminPlatformShell } from "@/components/admin-platform-shell";
 import { ArrowRight, CalendarDays, ClipboardCheck, Download, FileSpreadsheet, IndianRupee, Plus, Sparkles, Tag, Target, TrendingUp, UserPlus, UsersRound } from "lucide-react";
 import { buildDashboardSnapshot, type DashboardSnapshot } from "@/lib/dashboard-summary";
@@ -93,12 +94,8 @@ export default function DashboardPage() {
       remoteController?.abort();
       remoteController = new AbortController();
       try {
-        const response = await fetch("/api/dashboard-summary", {
-          cache: "no-store",
-          signal: remoteController.signal,
-        });
-        const payload = await response.json() as { dbEnabled?: boolean; snapshot?: DashboardSnapshot };
-        if (response.ok && payload.dbEnabled && payload.snapshot) {
+        const payload = await readDashboardJson<{ dbEnabled?: boolean; snapshot?: DashboardSnapshot }>("/api/dashboard-summary", remoteController.signal);
+        if (payload.dbEnabled && payload.snapshot) {
           const repairPatch: LiveStatePatch = {};
           if (payload.snapshot.clientCount === 0) {
             const localClients = readLocalArray<ClientRow>(LIVE_STATE_STORAGE_KEYS.clients);

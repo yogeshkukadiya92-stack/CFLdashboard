@@ -402,12 +402,15 @@ export async function getAttendanceFormState() {
 }
 
 // CRM list reads must not wait for registration history or form analytics.
-export async function getLeadManagementState() {
+export async function getLeadManagementState(section: "clients" | "workshops" | "all" = "all") {
   const client = getDbPool();
   if (!client) return null;
-  const read = () => client.query(`SELECT leads, clients, workshops, attendance_sessions AS "attendanceSessions",
-    sales_people AS "salesPeople", sales_team_users AS "salesTeamUsers"
-    FROM app_state WHERE id = 1 LIMIT 1`);
+  const columns = {
+    all: 'leads, clients, workshops, attendance_sessions AS "attendanceSessions", sales_people AS "salesPeople", sales_team_users AS "salesTeamUsers"',
+    clients: "clients",
+    workshops: 'workshops, attendance_sessions AS "attendanceSessions"'
+  };
+  const read = () => client.query(`SELECT ${columns[section]} FROM app_state WHERE id = 1 LIMIT 1`);
   let result;
   try { result = await read(); }
   catch (error) {
@@ -416,7 +419,7 @@ export async function getLeadManagementState() {
     result = await read();
   }
   const state = result.rows[0] ?? { leads: [], clients: [], workshops: [], attendanceSessions: [], salesPeople: [], salesTeamUsers: [] };
-  state.salesPeople = reconcileSalesPeople(state.salesPeople, state.salesTeamUsers);
+  if (section === "all") state.salesPeople = reconcileSalesPeople(state.salesPeople, state.salesTeamUsers);
   return state;
 }
 
@@ -441,6 +444,30 @@ export async function getCrmDashboardState(includeLeads = true, assignedTo?: str
   const state = result.rows[0] ?? { leads: [], salesPeople: [], salesTeamUsers: [] };
   state.salesPeople = reconcileSalesPeople(state.salesPeople, state.salesTeamUsers);
   return state;
+}
+
+export async function getIntegrationState() {
+  const database = getDbPool();
+  if (!database) return null;
+  await ensurePersistenceTable();
+  const result = await database.query("SELECT integrations FROM app_state WHERE id = 1");
+  return result.rows[0] ?? { integrations: {} };
+}
+
+// Read row versions without decompressing the JSON columns. The shared snapshot
+// also includes independently updated registration and form analytics records.
+export async function dashboardStateVersion(includeRelated: boolean) {
+  const database = getDbPool();
+  if (!database) return null;
+  const related = includeRelated ? `, (SELECT md5(string_agg(external_id || ':' || xmin::text, ',' ORDER BY external_id)) FROM cfl_registration_records),
+    (SELECT md5(string_agg(form_id || ':' || xmin::text, ',' ORDER BY form_id)) FROM cfl_form_analytics)` : "";
+  try {
+    const result = await database.query(`SELECT md5(concat_ws('|', xmin::text${related})) AS version FROM app_state WHERE id = 1`);
+    return result.rows[0]?.version as string | undefined;
+  } catch (error) {
+    if (!isMissingPersistenceTableError(error)) throw error;
+    return null;
+  }
 }
 
 export async function getAppState() {

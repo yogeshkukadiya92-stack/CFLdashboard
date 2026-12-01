@@ -144,7 +144,7 @@ export default function ManageClientPage() {
     }
 
     const controller = new AbortController();
-    fetch("/api/crm/clients?limit=10", { cache: "no-store", signal: controller.signal })
+    fetch("/api/crm/clients?limit=10", { cache: "no-cache", signal: controller.signal })
       .then((response) => response.json())
       .then((data) => {
         if (data.dbEnabled) {
@@ -153,13 +153,13 @@ export default function ManageClientPage() {
         }
         setRemoteMode(false);
         loadLocal();
-        void hydrateLiveState().then(loadLocal);
+        void hydrateLiveState(loadLocal);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
         setRemoteMode(false);
         loadLocal();
-        void hydrateLiveState().then(loadLocal);
+        void hydrateLiveState(loadLocal);
       });
     return () => controller.abort();
   }, []);
@@ -174,7 +174,7 @@ export default function ManageClientPage() {
       if (deferredSearchTerm.trim()) params.set("query", deferredSearchTerm.trim());
       if (statusFilter !== "All") params.set("status", statusFilter);
       try {
-        const response = await fetch(`/api/crm/clients?${params}`, { cache: "no-store", signal: controller.signal });
+        const response = await fetch(`/api/crm/clients?${params}`, { cache: "no-cache", signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Failed to load clients.");
         setClients(data.clients ?? []);

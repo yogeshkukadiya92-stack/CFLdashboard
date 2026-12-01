@@ -1007,7 +1007,7 @@ export default function ReportPage() {
     }
 
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, [serverFallbackToLocal, usesServerReport]);
 
   useEffect(() => {

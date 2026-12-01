@@ -54,7 +54,7 @@ export default function WorkshopSetupPage() {
     }
 
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, []);
 
   const filteredWorkshopTypes = useMemo(() => filterRecords(workshopTypes, search), [search, workshopTypes]);

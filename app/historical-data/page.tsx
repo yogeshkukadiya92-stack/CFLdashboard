@@ -88,8 +88,8 @@ export default function HistoricalDataPage() {
       setError("");
       try {
         const [summaryResponse, workshopResponse] = await Promise.all([
-          fetch("/api/crm/summary", { cache: "no-store", signal: controller.signal }),
-          fetch("/api/crm/workshops", { cache: "no-store", signal: controller.signal })
+          fetch("/api/crm/summary", { cache: "no-cache", signal: controller.signal }),
+          fetch("/api/crm/workshops", { cache: "no-cache", signal: controller.signal })
         ]);
         const [summaryData, workshopData] = await Promise.all([
           summaryResponse.json(),
@@ -129,7 +129,7 @@ export default function HistoricalDataPage() {
       if (registrationStatus !== "All") params.set("status", registrationStatus);
       try {
         const response = await fetch(`/api/crm/registrations?${params}`, {
-          cache: "no-store",
+          cache: "no-cache",
           signal: controller.signal
         });
         const data = await response.json();

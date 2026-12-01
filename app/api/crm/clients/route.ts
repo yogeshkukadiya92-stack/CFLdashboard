@@ -1,3 +1,4 @@
+import { dashboardJson } from "@/lib/dashboard-response";
 import { deleteCrmClient, listCrmClients, saveCrmClient } from "@/lib/crm-db";
 import { isDbEnabled } from "@/lib/db";
 import { NextResponse } from "next/server";
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
       query: params.get("query") ?? "",
       status: params.get("status") ?? ""
     });
-    return NextResponse.json({ dbEnabled: true, ...result });
+    return dashboardJson(request, { dbEnabled: true, ...result });
   } catch {
     return NextResponse.json({ dbEnabled: true, error: "Failed to load clients." }, { status: 500 });
   }

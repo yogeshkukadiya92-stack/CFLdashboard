@@ -92,7 +92,11 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  return nextWithFreshHtml(pathname);
+  const response = nextWithFreshHtml(pathname);
+  if (!pathname.startsWith("/api/") && !request.cookies.get("cfl_crm_cache_session")?.value) {
+    response.cookies.set({ name: "cfl_crm_cache_session", value: crypto.randomUUID(), path: "/", sameSite: "lax", secure: process.env.NODE_ENV === "production" });
+  }
+  return response;
 }
 
 export const config = {

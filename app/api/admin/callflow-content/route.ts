@@ -1,5 +1,6 @@
+import { dashboardJson } from "@/lib/dashboard-response";
 import { NextRequest, NextResponse } from "next/server";
-import { getAppState, saveAppState } from "@/lib/db";
+import { getIntegrationState, saveAppState } from "@/lib/db";
 
 import { introductionStatuses, validateIntroductionStatuses, defaultIntroductionStatuses, type IntroductionStatus } from "@/lib/introduction-statuses";
 
@@ -9,15 +10,15 @@ type ContentConfig = { introductionStatuses: IntroductionStatus[]; announcements
 const defaults = ["No answer", "Call back tomorrow", "Interested", "Price shared", "Meeting booked", "Not eligible", "Wrong number"];
 const empty = (): ContentConfig => ({ introductionStatuses: defaultIntroductionStatuses, announcements: [], scripts: [], noteTemplates: defaults, updatedAt: new Date(0).toISOString() });
 
-export async function GET() {
-  const state = await getAppState();
+export async function GET(request: Request) {
+  const state = await getIntegrationState();
   if (!state) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
   const value = (state.integrations.callFlowContent || empty()) as ContentConfig;
-  return NextResponse.json({ ...empty(), ...value, introductionStatuses: introductionStatuses(state.integrations) });
+  return dashboardJson(request, { ...empty(), ...value, introductionStatuses: introductionStatuses(state.integrations) });
 }
 
 export async function POST(request: NextRequest) {
-  const state = await getAppState();
+  const state = await getIntegrationState();
   if (!state) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
   const body = await request.json() as Partial<ContentConfig>;
   const previous = (state.integrations.callFlowContent || empty()) as ContentConfig;

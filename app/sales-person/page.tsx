@@ -88,7 +88,7 @@ export default function SalesPersonPage() {
     }
 
     loadLocal();
-    hydrateLiveState().then(loadLocal);
+    hydrateLiveState(loadLocal);
   }, []);
 
   async function refreshRecords() {

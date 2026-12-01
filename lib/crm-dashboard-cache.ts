@@ -7,6 +7,7 @@ let memory: { session: string; state: LiveState } | null = null;
 let pending: { session: string; promise: Promise<LiveState> } | null = null;
 
 function sessionKey() {
+  if (typeof document === "undefined") return "";
   return document.cookie.split("; ").find((part) => part.startsWith("cfl_crm_cache_session="))?.split("=")[1] || "";
 }
 

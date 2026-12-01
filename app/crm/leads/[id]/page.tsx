@@ -39,7 +39,7 @@ export default function Lead360Page({params}:{params:Promise<{id:string}>}){
     }).catch(()=>{
       if(active){setLoadError("Could not load lead data. Please retry.");setLoaded(true)}
     });
-    void fetch(`/api/crm/sales-sessions?leadId=${encodeURIComponent(id)}`,{cache:"no-store"}).then(async(r)=>({ok:r.ok,data:await r.json()})).then(({ok,data})=>{if(active&&ok){setSessions(data.participants??[]);setServerActivities(data.activities??[])}}).catch(()=>undefined);
+    void fetch(`/api/crm/sales-sessions?leadId=${encodeURIComponent(id)}`,{cache:"no-cache"}).then(async(r)=>({ok:r.ok,data:await r.json()})).then(({ok,data})=>{if(active&&ok){setSessions(data.participants??[]);setServerActivities(data.activities??[])}}).catch(()=>undefined);
     return ()=>{active=false};
   },[id,reloadKey]);
   function retryLoad(){clearCrmDashboard();setReloadKey((key)=>key+1)}
