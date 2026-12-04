@@ -5,9 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Keep publishing and deployment in order. Do not cancel a live rollout.
 concurrency:
   group: deploy-main
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -15,11 +16,12 @@ permissions:
 
 env:
   IMAGE: ghcr.io/yogeshkukadiya92-stack/cfldashboard
-  COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+  DOCKER_BUILD_RECORD_UPLOAD: false
 
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -32,26 +34,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Build on GitHub's fast runners, with layer cache reused between runs
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
+          platforms: linux/amd64
           push: true
           tags: |
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
             NEXT_PUBLIC_APP_URL=https://dashboard.coachforlife.in
             NEXT_PUBLIC_RESET_DEMO_DATA=false
 
-      # Tell Coolify to pull the new image and restart (no build on the server)
-      - name: Trigger Coolify deploy
-        if: ${{ env.COOLIFY_TOKEN != '' }}
-        run: |
-          curl -fsS -X GET \
-            -H "Authorization: Bearer $COOLIFY_TOKEN" \
-            "https://panel.thecompletehealth.in/api/v1/deploy?uuid=jjs54swagmp8mzdoznnacwse&force=false"
+      - name: Deploy the published image with Coolify
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          COOLIFY_RESOURCE_UUID: ${{ vars.COOLIFY_RESOURCE_UUID }}
+        run: node scripts/deploy-coolify-image.mjs
