@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ensurePersistenceTable, ensureRegistrationRecordsTable, getDbPool } from "@/lib/db";
 import { normalizeLeadMobile } from "@/lib/lead-utils";
+import { registrationCrmLabel } from "@/lib/registration-crm-label";
 import { assignRegistrationLeads } from "@/lib/registration-sales-assignment";
 import type { Lead, RegistrationEntry } from "@/lib/types";
 
@@ -16,8 +17,8 @@ export async function GET(request: Request) {
     db.query<{ mobile: string; owner: string }>(`SELECT l->>'mobile' AS mobile,
       COALESCE(NULLIF(l->>'assignedTo',''), l->>'assignedSalesPersonId','') AS owner
       FROM app_state, LATERAL jsonb_array_elements(leads) l WHERE app_state.id=1`),
-    db.query<{ external_id: string; mobile: string }>(
-      "SELECT external_id, payload->>'mobile' AS mobile FROM cfl_registration_records WHERE workshop_id=$1", [workshopId])
+    db.query<{ external_id: string; mobile: string; crmLeadId: string | null; crmAssignmentStatus: string | null }>(
+      `SELECT external_id, payload->>'mobile' AS mobile, payload->>'crmLeadId' AS "crmLeadId", payload->>'crmAssignmentStatus' AS "crmAssignmentStatus" FROM cfl_registration_records WHERE workshop_id=$1`, [workshopId])
   ]);
   const owners = new Map<string, string | null>();
   for (const lead of leads.rows) {
@@ -26,8 +27,7 @@ export async function GET(request: Request) {
   }
   const assignments = Object.fromEntries(registrations.rows.map(row => {
     const owner = owners.get(normalizeLeadMobile(row.mobile));
-    const label = owner === null ? "Duplicate CRM leads" : owner === undefined ? "No CRM lead" :
-      owner ? `Assigned · ${owner}` : "Unassigned";
+    const label = registrationCrmLabel(owner, row);
     return [row.external_id, label];
   }));
   return NextResponse.json(assignments, { headers: { "Cache-Control": "no-store" } });

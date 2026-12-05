@@ -1665,6 +1665,7 @@ export default function WorkshopMasterPage() {
       displayedParticipants.flatMap((entry) => Object.keys((entry.answers ?? {}) as Record<string, unknown>))
     )).filter((key) => !coreAnswerKeys.has(key));
     const headers = [
+      "Workshop Name",
       "Registration / Unique ID",
       "Name",
       "Mobile",
@@ -1685,6 +1686,7 @@ export default function WorkshopMasterPage() {
       ...customAnswerKeys
     ];
     const rows = displayedParticipants.map((entry) => [
+      selectedWorkshop.name,
       entry.registrationNumber ?? "",
       entry.fullName,
       entry.mobile,
@@ -1724,8 +1726,9 @@ export default function WorkshopMasterPage() {
 
   function exportWaitingList() {
     if (!selectedWorkshop || !waitingParticipants.length) return;
-    const headers = ["Waiting Number", "Name", "Mobile", "Email", "City", "Batch", "Source", "Reference Name", "Submitted"];
+    const headers = ["Workshop Name", "Waiting Number", "Name", "Mobile", "Email", "City", "Batch", "Source", "Reference Name", "Submitted"];
     const rows = waitingParticipants.map((entry) => [
+      selectedWorkshop.name,
       entry.waitingPosition ?? "",
       entry.fullName,
       entry.mobile,
@@ -1753,8 +1756,9 @@ export default function WorkshopMasterPage() {
 
   function exportConfirmedRegistrations() {
     if (!selectedWorkshop || !confirmedParticipants.length) return;
-    const headers = ["Registration / Unique ID", "Name", "Mobile", "Email", "City", "Batch", "Source", "Reference Name", "Repeater", "Confirmation", "Confirmed Via", "Confirmation Updated By", "Confirmation Updated At", "Call Note", "Payment Status", "Paid", "Due", "Submitted"];
+    const headers = ["Workshop Name", "Registration / Unique ID", "Name", "Mobile", "Email", "City", "Batch", "Source", "Reference Name", "Repeater", "Confirmation", "Confirmed Via", "Confirmation Updated By", "Confirmation Updated At", "Call Note", "Payment Status", "Paid", "Due", "Submitted"];
     const rows = confirmedParticipants.map((entry) => [
+      selectedWorkshop.name,
       entry.registrationNumber ?? "",
       entry.fullName,
       entry.mobile,
@@ -1791,8 +1795,9 @@ export default function WorkshopMasterPage() {
 
   function exportConfirmedNonRepeaterRegistrations() {
     if (!selectedWorkshop || !confirmedNonRepeaterParticipants.length) return;
-    const headers = ["Registration / Unique ID", "Name", "Mobile", "Email", "City", "Batch", "Source", "Reference Name", "Repeater", "Confirmation", "Confirmed Via", "Confirmation Updated By", "Confirmation Updated At", "Call Note", "Payment Status", "Paid", "Due", "Submitted"];
+    const headers = ["Workshop Name", "Registration / Unique ID", "Name", "Mobile", "Email", "City", "Batch", "Source", "Reference Name", "Repeater", "Confirmation", "Confirmed Via", "Confirmation Updated By", "Confirmation Updated At", "Call Note", "Payment Status", "Paid", "Due", "Submitted"];
     const rows = confirmedNonRepeaterParticipants.map((entry) => [
+      selectedWorkshop.name,
       entry.registrationNumber ?? "",
       entry.fullName,
       entry.mobile,
