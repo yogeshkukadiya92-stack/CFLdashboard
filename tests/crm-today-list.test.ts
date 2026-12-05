@@ -33,3 +33,22 @@ test("sorts name, city and quality in either direction", () => {
   assert.ok(compareLeads(lead, other, "quality", true) < 0);
   assert.ok(compareLeads(lead, other, "quality", false) > 0);
 });
+
+test("newest lead uses creation time and preserves equal-time input order", () => {
+  const records = [
+    normalizeLead({ ...lead, id: "old", createdAt: "2026-12-04T23:00:00+05:30" }),
+    normalizeLead({ ...lead, id: "z-new", name: "Zebra", createdAt: "2026-12-05T10:00:01+05:30" }),
+    normalizeLead({ ...lead, id: "a-new", name: "Alpha", createdAt: "2026-12-05T04:30:01Z" }),
+    normalizeLead({ ...lead, id: "earlier", createdAt: "2026-12-05T10:00:00+05:30" }),
+  ];
+  for (const descending of [true, false]) {
+    const sorted = [...records].sort((a, b) => compareLeads(a, b, "newest", descending));
+    assert.deepEqual(sorted.map(item => item.id), ["z-new", "a-new", "earlier", "old"]);
+  }
+  const istDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
+  const matching = records.filter(item => matchesLeadSearch(item, "Surat") && istDate.format(new Date(item.createdAt)) === "2026-12-05");
+  const sorted = [...matching].sort((a, b) => compareLeads(a, b, "newest", false));
+  assert.equal(sorted.length, 3);
+  assert.equal(sorted.slice(0, 2).length, 2);
+  assert.deepEqual(sorted.map(item => item.id), ["z-new", "a-new", "earlier"]);
+});

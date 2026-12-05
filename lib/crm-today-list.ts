@@ -1,7 +1,7 @@
 import { normalizeLeadMobile } from "./lead-utils.ts";
 import type { Lead } from "./types.ts";
 
-export type LeadSort = "urgency" | "name" | "contact" | "city" | "quality";
+export type LeadSort = "urgency" | "name" | "contact" | "city" | "quality" | "newest";
 const text = (value: string) => value.normalize("NFKC").toLocaleLowerCase().trim().replace(/\s+/g, " ");
 export function matchesLeadSearch(lead: Lead, query: string): boolean {
   const term = text(query);
@@ -25,6 +25,12 @@ export function lastContactTime(lead: Lead): number {
   return Math.max(0, ...(lead.activities || []).filter(activity => ["call", "whatsapp", "meeting"].includes(activity.type)).map(activity => Date.parse(activity.createdAt)).filter(Number.isFinite));
 }
 export function compareLeads(a: Lead, b: Lead, sort: LeadSort, descending: boolean): number {
+  if (sort === "newest") {
+    const first = Date.parse(a.createdAt), second = Date.parse(b.createdAt);
+    // Keep invalid dates last and preserve input order for equal timestamps.
+    if (!Number.isFinite(first) || !Number.isFinite(second)) return Number.isFinite(first) ? -1 : Number.isFinite(second) ? 1 : 0;
+    return second - first;
+  }
   let result = 0;
   if (sort === "name" || sort === "city") {
     const first = a[sort]?.trim() || "", second = b[sort]?.trim() || "";
