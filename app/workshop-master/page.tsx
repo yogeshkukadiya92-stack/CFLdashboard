@@ -396,7 +396,11 @@ export default function WorkshopMasterPage() {
   }, [selectedWorkshopId]);
 
   useEffect(() => {
+    let cancelled = false;
+    let syncing = false;
+
     function loadLocal() {
+      if (cancelled) return;
       setRecords(readLocalArray<WorkshopRecord>(STORAGE_KEY));
       setWorkshopTypes(readMasterNames(WORKSHOP_TYPES_STORAGE_KEY, defaultWorkshopTypes));
       setFacilitators(readMasterNames(FACILITATORS_STORAGE_KEY, defaultFacilitators));
@@ -413,8 +417,32 @@ export default function WorkshopMasterPage() {
       }
     }
 
+    async function refreshWorkshops() {
+      if (cancelled || syncing || document.hidden) return;
+      syncing = true;
+      try {
+        await hydrateLiveState();
+        loadLocal();
+      } finally {
+        syncing = false;
+      }
+    }
+
+    function onStorage(event: StorageEvent) {
+      if (event.key === STORAGE_KEY || event.key === null) loadLocal();
+    }
+
     loadLocal();
-    hydrateLiveState(loadLocal);
+    void refreshWorkshops();
+    window.addEventListener("focus", refreshWorkshops);
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", refreshWorkshops);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", refreshWorkshops);
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", refreshWorkshops);
+    };
   }, []);
 
   useEffect(() => {
