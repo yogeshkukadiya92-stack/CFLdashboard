@@ -55,7 +55,7 @@ export function leadJourneyRows(records: CallFlowCallRecord[]) {
 
 export function hourlyConnectionRows(records: CallFlowCallRecord[]) {
   return Array.from({ length: 24 }, (_, hour) => {
-    const rows = records.filter((record) => new Date(record.startedAt).getHours() === hour);
+    const rows = records.filter((record) => (new Date(Date.parse(record.startedAt) + 19_800_000)).getUTCHours() === hour);
     const summary = callSummary(rows);
     return { hour, ...summary };
   }).filter((row) => row.total > 0);

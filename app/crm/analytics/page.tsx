@@ -1,17 +1,18 @@
 "use client";
 
 import { AdminPlatformShell } from "@/components/admin-platform-shell";
-import { callRecordsCsv, callSummary, filterCallRecords, hourlyConnectionRows, leadJourneyRows, leaderboardRows, salespersonCallRows } from "@/lib/call-analytics";
+import { callSummary, filterCallRecords, hourlyConnectionRows, leadJourneyRows, leaderboardRows, salespersonCallRows } from "@/lib/call-analytics";
+import { callReportBounds, callReportCells, callReportHeaders, callReportStatus, callReportStatusCounts, filterCallReportRows } from "@/lib/call-report";
 import type { CallFlowCallRecord } from "@/lib/callflow-connector";
 import { normalizeLead } from "@/lib/lead-utils";
 import { fetchLiveState, hydrateLiveState, LIVE_STATE_STORAGE_KEYS, readLocalArray, saveLiveState } from "@/lib/live-state";
 import type { Lead, LeadPriority, LeadStage } from "@/lib/types";
-import { AlertTriangle, BarChart3, Clock3, Download, PhoneCall, PhoneOff, Target, Timer, UsersRound } from "lucide-react";
+import { AlertTriangle, BarChart3, Clock3, Download, PhoneCall, Timer, UsersRound } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 function dateInput(date: Date) { return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(date); }
 function duration(seconds: number) { const hours = Math.floor(seconds / 3600); const minutes = Math.floor(seconds % 3600 / 60); const rest = seconds % 60; return hours ? `${hours}h ${minutes}m` : minutes ? `${minutes}m ${rest}s` : `${rest}s`; }
-function displayDate(value: string) { return value ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—"; }
+function displayDate(value: string) { return value ? new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—"; }
 type SalesPersonLive = { acceptingLeads?: boolean; dailyCallTarget?: number; dailyConnectedTarget?: number; id: string; isActive?: boolean; name: string };
 type CallReview = { callId: string; recordingUrl?: string; score: number; note: string; reviewedAt: string };
 type ManagerReportDelivery = { id: string; period: "daily" | "weekly"; date: string; generatedAt: string; delivered: boolean; deliveryConfigured: boolean; summary?: { total?: number; connected?: number; connectionRate?: number } };
@@ -21,6 +22,7 @@ export default function CrmAnalyticsPage() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [records, setRecords] = useState<CallFlowCallRecord[]>([]);
   const [team, setTeam] = useState<SalesPersonLive[]>([]);
+  const [canReadReport, setCanReadReport] = useState(false);
   const [integrations, setIntegrations] = useState<Record<string, unknown>>({});
   const [reviews, setReviews] = useState<CallReview[]>([]);
   const [reviewCallId, setReviewCallId] = useState(""); const [reviewUrl, setReviewUrl] = useState(""); const [reviewScore, setReviewScore] = useState("3"); const [reviewNote, setReviewNote] = useState(""); const [reviewMessage, setReviewMessage] = useState("");
@@ -31,6 +33,8 @@ export default function CrmAnalyticsPage() {
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const [salesperson, setSalesperson] = useState("");
+  const [status, setStatus] = useState("");
+  const [report, setReport] = useState<{ key: string; records: CallFlowCallRecord[]; failed?: boolean }>();
   const [campaign, setCampaign] = useState("");
   const [city, setCity] = useState("");
   const [category, setCategory] = useState<"" | LeadPriority>("");
@@ -60,6 +64,7 @@ export default function CrmAnalyticsPage() {
       if (!active) return;
       const native = Array.isArray(callflow?.callRecords) ? callflow.callRecords as CallFlowCallRecord[] : [];
       setRecords([...native, ...imported]);
+      setCanReadReport(Boolean(integrations));
       setIntegrations(integrations || {});
       setReviews(Array.isArray((callflow as { callReviews?: unknown } | undefined)?.callReviews) ? (callflow as { callReviews: CallReview[] }).callReviews : []);
       setTeam(Array.isArray(state?.salesPeople) ? state.salesPeople as SalesPersonLive[] : []);
@@ -70,8 +75,36 @@ export default function CrmAnalyticsPage() {
     return () => { active = false; window.clearInterval(timer); };
   }, [refreshVersion]);
 
+  const validRange = Boolean(callReportBounds(from, to));
+  const reportKey = `${from}/${to}/${refreshVersion}`;
+  useEffect(() => {
+    if (!validRange || !canReadReport) return;
+    const controller = new AbortController();
+    let refreshing = false;
+    const query = new URLSearchParams({ from, to });
+    async function refreshReport() {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const response = await fetch(`/api/admin/call-report?${query}`, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("Call report request failed");
+        const { records } = await response.json() as { records: CallFlowCallRecord[] };
+        if (!controller.signal.aborted) setReport({ key: reportKey, records });
+      } catch {
+        if (!controller.signal.aborted) setReport({ key: reportKey, records: [], failed: true });
+      } finally {
+        refreshing = false;
+      }
+    }
+    void refreshReport();
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshReport(); }, 15000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [canReadReport, from, to, reportKey, validRange]);
+  const currentReport = validRange && report?.key === reportKey ? report : undefined;
+  const reportLoading = validRange && (loading || (canReadReport && !currentReport));
+
   const cities = useMemo(() => [...new Set(leads.map((lead) => lead.city.trim()).filter(Boolean))].sort(), [leads]);
-  const filteredLeads = useMemo(() => {
+  const leadsMatchingDetails = useMemo(() => {
     const query = leadSearch.trim().toLowerCase();
     const minimum = minMarks === "" ? null : Number(minMarks);
     const maximum = maxMarks === "" ? null : Number(maxMarks);
@@ -81,18 +114,22 @@ export default function CrmAnalyticsPage() {
       if (stage && lead.stage !== stage) return false;
       if (minimum !== null && lead.score < minimum) return false;
       if (maximum !== null && lead.score > maximum) return false;
-      if (salesperson && lead.assignedSalesPersonId !== salesperson && lead.assignedTo !== (team.find((person) => person.id === salesperson)?.name || salesperson)) return false;
       if (!query) return true;
       return [lead.name, lead.mobile, lead.email, lead.city, lead.interest, lead.source, lead.assignedTo, ...(lead.tags ?? [])]
         .some((value) => String(value ?? "").toLowerCase().includes(query));
     });
-  }, [category, city, leadSearch, leads, maxMarks, minMarks, salesperson, stage, team]);
+  }, [category, city, leadSearch, leads, maxMarks, minMarks, stage]);
+  const salespersonName = team.find((person) => person.id === salesperson)?.name || salesperson;
+  const filteredLeads = leadsMatchingDetails.filter((lead) =>
+    !salesperson || lead.assignedSalesPersonId === salesperson || lead.assignedTo === salespersonName);
+
   const hasLeadFilters = Boolean(city || category || stage || minMarks || maxMarks || leadSearch.trim());
-  const matchingLeadIds = useMemo(() => new Set(filteredLeads.map((lead) => lead.id)), [filteredLeads]);
+  const matchingLeadIds = useMemo(() => new Set(leadsMatchingDetails.map((lead) => lead.id)), [leadsMatchingDetails]);
   const filtered = useMemo(() => {
-    const callRows = filterCallRecords(records, { from, to, salesperson, campaign });
-    return hasLeadFilters ? callRows.filter((record) => matchingLeadIds.has(record.leadId)) : callRows;
-  }, [records, from, to, salesperson, campaign, hasLeadFilters, matchingLeadIds]);
+    return filterCallReportRows(currentReport?.records ?? [], { salesperson, campaign, status }, hasLeadFilters ? matchingLeadIds : undefined);
+  }, [currentReport, salesperson, campaign, status, hasLeadFilters, matchingLeadIds]);
+  const statusOptions = useMemo(() => [...new Set([...(currentReport?.records ?? []).map(callReportStatus), ...(status ? [status] : [])])].sort(), [currentReport, status]);
+  const statusCounts = useMemo(() => callReportStatusCounts(filtered), [filtered]);
   const summary = useMemo(() => callSummary(filtered), [filtered]);
   const staff = useMemo(() => salespersonCallRows(filtered), [filtered]);
   const journeys = useMemo(() => leadJourneyRows(filtered), [filtered]);
@@ -104,7 +141,7 @@ export default function CrmAnalyticsPage() {
   const conversionRate = summary.uniqueLeads ? Math.round(converted / summary.uniqueLeads * 100) : 0;
   const alerts = staff.filter((row) => row.total < 10 || (row.total >= 5 && row.connectionRate < 20));
   const bestHour = [...hours].sort((a, b) => b.connectionRate - a.connectionRate || b.total - a.total)[0];
-  const activeFilterCount = [city, category, stage, minMarks, maxMarks, leadSearch.trim(), salesperson, campaign].filter(Boolean).length;
+  const activeFilterCount = [city, category, stage, minMarks, maxMarks, leadSearch.trim(), salesperson, campaign, status].filter(Boolean).length;
   const todayRecords = useMemo(() => filterCallRecords(records, { from: today, to: today }), [records, today]);
   const liveTeam = useMemo(() => team.map((person) => {
     const rows = todayRecords.filter((record) => record.salespersonId === person.id || record.salespersonName === person.name);
@@ -124,15 +161,23 @@ export default function CrmAnalyticsPage() {
     setReviewSaving(false); if (!ok) return setReviewMessage("Review could not be saved. Try again."); setIntegrations(nextIntegrations); setReviews(next); setReviewMessage("Review saved."); setReviewNote(""); setReviewUrl("");
   }
 
-  function preset(days: number) { const end = new Date(); const start = new Date(); start.setDate(end.getDate() - days + 1); setFrom(dateInput(start)); setTo(dateInput(end)); }
-  function exportCsv() {
-    if (loading || syncError || !from || !to || from > to) return;
-    const blob = new Blob(["\uFEFF", callRecordsCsv(filtered)], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob); const link = document.createElement("a");
-    const person = salespeople.find(([id]) => id === salesperson)?.[1] || "all-salespeople";
-    link.href = url; link.download = `call-report-${person.replace(/[^a-z0-9_-]/gi, "-")}-${from}-to-${to}.csv`;
-    document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setReportMessage(`${filtered.length} calls downloaded. Open the CSV in Excel or Google Sheets. Times are in UTC.`);
+  function preset(days: number) {
+    setFrom(dateInput(new Date(Date.now() - (days - 1) * 86_400_000)));
+    setTo(today);
+  }
+  async function exportExcel() {
+    if (reportLoading || syncError || !currentReport || currentReport.failed) return;
+    try {
+      const XLSX = await import("xlsx");
+      const workbook = XLSX.utils.book_new();
+      const sheet = XLSX.utils.aoa_to_sheet([callReportHeaders, ...filtered.map((record) => [...callReportCells(record)])]);
+      XLSX.utils.book_append_sheet(workbook, sheet, "Calls");
+      const person = salespeople.find(([id]) => id === salesperson)?.[1] || "all-salespeople";
+      XLSX.writeFile(workbook, `call-report-${person.replace(/[^a-z0-9_-]/gi, "-")}-${from}-to-${to}.xlsx`);
+      setReportMessage(`${filtered.length} calls downloaded. Call times are in IST.`);
+    } catch {
+      setReportMessage("Could not download the call report. Try again.");
+    }
   }
   function resetLeadFilters() { setCity(""); setCategory(""); setStage(""); setMinMarks(""); setMaxMarks(""); setLeadSearch(""); }
 
@@ -144,15 +189,29 @@ export default function CrmAnalyticsPage() {
       <Field label="To"><input className={inputClass} type="date" value={to} onChange={(event) => setTo(event.target.value)} /></Field>
       <Field label="Salesperson"><select className={inputClass} value={salesperson} onChange={(event) => setSalesperson(event.target.value)}><option value="">All salespeople</option>{salespeople.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></Field>
       <Field label="Campaign"><select className={inputClass} value={campaign} onChange={(event) => setCampaign(event.target.value)}><option value="">All campaigns</option>{campaigns.map((name) => <option key={name}>{name}</option>)}</select></Field>
+      <Field label="Status"><select className={inputClass} value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option>{statusOptions.map((value) => <option key={value}>{value}</option>)}</select></Field>
       <button disabled={loading} onClick={() => setRefreshVersion((value) => value + 1)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold disabled:opacity-40">Refresh calls</button>
-      <button className="ml-auto inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-black text-white disabled:opacity-40" disabled={loading || Boolean(syncError) || !from || !to || from > to} onClick={exportCsv}><Download className="size-4" />Download call report</button>
-    </div><p className="mt-3 text-sm text-slate-600">Select a salesperson and dates to generate their call report automatically. Download call report saves the matching synced calls as an Excel-compatible CSV.</p>{from > to ? <p role="alert" className="mt-2 text-sm text-rose-700">From date must be before To date.</p> : null}{!loading && !filtered.length ? <p className="mt-2 text-sm text-slate-500">No synced calls match these filters. Try a wider date range or check phone sync.</p> : null}{reportMessage ? <p role="status" className="mt-2 text-sm font-semibold text-indigo-700">{reportMessage}</p> : null}</section>
+      <button className="ml-auto inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-black text-white disabled:opacity-40" disabled={reportLoading || Boolean(syncError) || !currentReport || currentReport.failed} onClick={exportExcel}><Download className="size-4" />Download call report</button>
+    </div><p className="mt-3 text-sm text-slate-600">Dates and call times are in IST. The Excel download contains the calls shown below.</p>{!validRange ? <p role="alert" className="mt-2 text-sm text-rose-700">Select a valid From and To date.</p> : null}{reportLoading ? <p role="status" className="mt-2 text-sm text-slate-500">Loading calls for the selected dates…</p> : null}{currentReport?.failed ? <p role="alert" className="mt-2 text-sm text-rose-700">Could not load the call report. Retrying automatically…</p> : null}{validRange && !reportLoading && !currentReport?.failed && !filtered.length ? <p className="mt-2 text-sm text-slate-500">No synced calls match these filters. Try a wider date range or check phone sync.</p> : null}{reportMessage ? <p role="status" className="mt-2 text-sm font-semibold text-indigo-700">{reportMessage}</p> : null}</section>
 
     {syncError ? <p role="status" className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-bold text-amber-800">{syncError}</p> : null}
-    <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white"><Header title="CallFlow call report" subtitle="Status, conversation notes and exact talk time · refreshes every 15 seconds"/><div className="overflow-x-auto"><table className={tableClass}><thead><tr>{["Lead / phone", "Salesperson", "Call time", "Status", "Talk time (seconds)", "Conversation notes"].map((label) => <th key={label}>{label}</th>)}</tr></thead><tbody>{[...filtered].sort((a,b) => Date.parse(b.startedAt)-Date.parse(a.startedAt)).slice(0,500).map((record) => <tr key={`${record.salespersonId}-${record.id}`}><td><p className="font-black">{record.leadName}</p><p className="text-xs text-slate-500">{record.phone}</p></td><td>{record.salespersonName}</td><td>{displayDate(record.startedAt)}</td><td className="font-bold">{record.outcome}</td><td>{record.durationSeconds} seconds</td><td className="min-w-64 whitespace-pre-wrap break-words">{record.note || "No conversation note synced"}</td></tr>)}{!filtered.length ? <TableEmpty columns={6}/> : null}</tbody></table></div>{filtered.length > 500 ? <p className="p-4 text-sm text-slate-500">Showing the latest 500 calls. Download call report for all matching calls.</p> : null}</section>
+    <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+      <Header title="CallFlow call report" subtitle="Status, conversation notes and exact talk time · refreshes every 15 seconds"/>
+      <div className="overflow-x-auto"><table className={tableClass}>
+        <thead><tr>{["Lead / phone", "Salesperson", "Call time (IST)", "Status", "Talk time (seconds)", "Conversation notes"].map((label) => <th key={label}>{label}</th>)}</tr></thead>
+        <tbody>{filtered.map((record) => {
+          const [lead, phone, caller, time, callStatus, seconds, note] = callReportCells(record);
+          return <tr key={`${record.source}-${record.salespersonId}-${record.id}`}>
+            <td><p className="font-black">{lead}</p><p className="text-xs text-slate-500">{phone}</p></td>
+            <td>{caller}</td><td>{time}</td><td className="font-bold">{callStatus}</td><td>{seconds}</td>
+            <td className="min-w-64 whitespace-pre-wrap break-words">{note}</td>
+          </tr>;
+        })}{!filtered.length && !reportLoading && !currentReport?.failed ? <TableEmpty columns={6}/> : null}</tbody>
+      </table></div>
+    </section>
 
     <section className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-black text-slate-950">Deep lead filters</h2><p className="text-xs font-semibold text-slate-500">Every selected filter is combined, so only leads matching all conditions are shown.</p></div><button className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black disabled:opacity-40" disabled={!activeFilterCount} onClick={() => { resetLeadFilters(); setSalesperson(""); setCampaign(""); }}>Clear all filters</button></div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-black text-slate-950">Deep lead filters</h2><p className="text-xs font-semibold text-slate-500">Every selected filter is combined, so only leads matching all conditions are shown.</p></div><button className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black disabled:opacity-40" disabled={!activeFilterCount} onClick={() => { resetLeadFilters(); setSalesperson(""); setCampaign(""); setStatus(""); }}>Clear all filters</button></div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
         <Field label="City"><select className={inputClass} value={city} onChange={(event) => setCity(event.target.value)}><option value="">All cities</option>{cities.map((value) => <option key={value}>{value}</option>)}</select></Field>
         <Field label="Category"><select className={inputClass} value={category} onChange={(event) => setCategory(event.target.value as "" | LeadPriority)}><option value="">All categories</option><option>Hot</option><option>Warm</option><option>Cold</option></select></Field>
@@ -165,7 +224,7 @@ export default function CrmAnalyticsPage() {
     </section>
 
     <section className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-7">
-      <Kpi icon={UsersRound} label="Matching leads" value={filteredLeads.length}/><Kpi icon={PhoneCall} label="Total calls" value={summary.total}/><Kpi icon={Target} label="Connected" value={summary.connected}/><Kpi icon={PhoneOff} label="Not connected" value={summary.missed}/><Kpi icon={Timer} label="Talk time" value={duration(summary.totalTalkSeconds)}/><Kpi icon={Clock3} label="Avg talk" value={duration(summary.averageTalkSeconds)}/><Kpi icon={BarChart3} label="Conversion" value={`${conversionRate}%`}/>
+      <Kpi icon={UsersRound} label="Matching leads" value={filteredLeads.length}/><Kpi icon={PhoneCall} label="Total calls" value={summary.total}/>{statusCounts.map(([label, count]) => <Kpi key={label} icon={PhoneCall} label={label} value={count}/>)}<Kpi icon={Timer} label="Talk time" value={duration(summary.totalTalkSeconds)}/><Kpi icon={Clock3} label="Avg talk" value={duration(summary.averageTalkSeconds)}/><Kpi icon={BarChart3} label="Conversion" value={`${conversionRate}%`}/>
     </section>
 
     <div className="mt-5 grid gap-5 xl:grid-cols-2">
