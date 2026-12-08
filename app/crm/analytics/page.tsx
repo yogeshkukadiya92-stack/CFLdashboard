@@ -102,6 +102,16 @@ export default function CrmAnalyticsPage() {
   }, [canReadReport, from, to, reportKey, validRange]);
   const currentReport = validRange && report?.key === reportKey ? report : undefined;
   const reportLoading = validRange && (loading || (canReadReport && !currentReport));
+  const reportRowKeys = useMemo(() => {
+    const occurrences = new Map<string, number>();
+    // Assign keys before filtering so each raw call keeps its identity when filters change.
+    return new Map((currentReport?.records ?? []).map((record) => {
+      const identity = JSON.stringify([record.source, record.salespersonId, record.id, record.eventUuid, record.startedAt]);
+      const occurrence = occurrences.get(identity) ?? 0;
+      occurrences.set(identity, occurrence + 1);
+      return [record, `${identity}:${occurrence}`] as const;
+    }));
+  }, [currentReport]);
 
   const cities = useMemo(() => [...new Set(leads.map((lead) => lead.city.trim()).filter(Boolean))].sort(), [leads]);
   const leadsMatchingDetails = useMemo(() => {
@@ -201,7 +211,7 @@ export default function CrmAnalyticsPage() {
         <thead><tr>{["Lead / phone", "Salesperson", "Call time (IST)", "Status", "Talk time (seconds)", "Conversation notes"].map((label) => <th key={label}>{label}</th>)}</tr></thead>
         <tbody>{filtered.map((record) => {
           const [lead, phone, caller, time, callStatus, seconds, note] = callReportCells(record);
-          return <tr key={`${record.source}-${record.salespersonId}-${record.id}`}>
+          return <tr key={reportRowKeys.get(record)}>
             <td><p className="font-black">{lead}</p><p className="text-xs text-slate-500">{phone}</p></td>
             <td>{caller}</td><td>{time}</td><td className="font-bold">{callStatus}</td><td>{seconds}</td>
             <td className="min-w-64 whitespace-pre-wrap break-words">{note}</td>
