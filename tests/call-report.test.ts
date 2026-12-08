@@ -77,3 +77,30 @@ test("one day and one week reconcile PostgreSQL call rows, separate statuses and
     await db.end();
   }
 });
+
+test("lead CSV uses one row per linked lead, intersecting multi-select filters and preserving column order", async () => {
+  const { callingReportLeadCsv, leadAssignmentTags, leadCallRows, matchesLeadReportTags, workshopAssignmentTags } = await import("../lib/calling-report-leads.ts");
+  const workshopTags = workshopAssignmentTags([{ name: "Coaching A", tags: ["A", "C"] }, { name: "Coaching B", tag: "B" }]);
+  const leads = new Map(["one", "two", "three"].map((id, index) => [id, {
+    id, name: id === "one" ? '=example "quote"' : id,
+    tags: index === 0 ? ["Warm"] : ["Hot"], assignedTo: "Caller",
+    interest: index === 2 ? "Coaching B" : "Coaching A",
+  } as import("../lib/types.ts").Lead]));
+  const assignments = new Map([...leads].map(([id, lead]) => [id, leadAssignmentTags(lead, workshopTags)]));
+  const matching = new Set([...leads].filter(([id, lead]) =>
+    matchesLeadReportTags(lead, ["Warm", "Hot"], ["A", "D"], assignments.get(id) ?? [])).map(([id]) => id));
+  assert.deepEqual([...matching], ["one", "two"]);
+  assert.deepEqual(assignments.get("one"), ["A", "C"]);
+  const calls = [
+    { ...raw[1], leadId: "one", salespersonId: "a" },
+    { ...raw[2], leadId: "one", salespersonId: "b" },
+    { ...raw[3], leadId: "two", salespersonId: "c" },
+    { ...raw[4], leadId: "two", salespersonId: "b" },
+    { ...raw[5], leadId: "three", salespersonId: "a" },
+  ];
+  const filtered = filterCallReportRows(calls, { salespeople: ["a", "b"], campaign: "", status: "" }, matching);
+  const rows = leadCallRows(filtered, leads, assignments);
+  assert.deepEqual(rows.map(row => [row.lead.id, row.attempts, row.latest.id]), [["two", 1, "midnight"], ["one", 2, "busy"]]);
+  assert.equal(callingReportLeadCsv(rows, ["Assignment Tags", "No of Attempts", "Lead Name"]),
+    '"Lead Name","No of Attempts","Assignment Tags"\r\n"two","1","A, C"\r\n"\'=example ""quote""","2","A, C"');
+});

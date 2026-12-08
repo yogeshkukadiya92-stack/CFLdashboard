@@ -40,11 +40,12 @@ export function callReportStatus(record: CallFlowCallRecord) {
 
 export function filterCallReportRows(
   records: CallFlowCallRecord[],
-  filters: { salesperson: string; campaign: string; status: string },
+  filters: { salesperson?: string; salespeople?: readonly string[]; campaign: string; status: string },
   matchingLeadIds?: Set<string>,
 ) {
+  const selected = new Set(filters.salespeople);
   return filterCallRecords(records, filters)
-    .filter((record) => (!filters.status || callReportStatus(record) === filters.status)
+    .filter((record) => (!selected.size || selected.has(record.salespersonId || record.salespersonName)) && (!filters.status || callReportStatus(record) === filters.status)
       && (!matchingLeadIds || matchingLeadIds.has(record.leadId)))
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
 }

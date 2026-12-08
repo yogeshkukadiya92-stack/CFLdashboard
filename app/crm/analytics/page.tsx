@@ -3,6 +3,7 @@
 import { AdminPlatformShell } from "@/components/admin-platform-shell";
 import { callSummary, filterCallRecords, hourlyConnectionRows, leadJourneyRows, leaderboardRows, salespersonCallRows } from "@/lib/call-analytics";
 import { callReportBounds, callReportCells, callReportHeaders, callReportStatus, callReportStatusCounts, filterCallReportRows } from "@/lib/call-report";
+import { callingReportLeadCsv, leadAssignmentTags, leadCallRows, leadCsvColumns, matchesLeadReportTags, workshopAssignmentTags, type AssignmentWorkshop } from "@/lib/calling-report-leads";
 import type { CallFlowCallRecord } from "@/lib/callflow-connector";
 import { normalizeLead } from "@/lib/lead-utils";
 import { fetchLiveState, hydrateLiveState, LIVE_STATE_STORAGE_KEYS, readLocalArray, saveLiveState } from "@/lib/live-state";
@@ -32,7 +33,11 @@ export default function CrmAnalyticsPage() {
   const [loading, setLoading] = useState(true); const [reviewSaving, setReviewSaving] = useState(false);
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
-  const [salesperson, setSalesperson] = useState("");
+  const [selectedSalespeople, setSelectedSalespeople] = useState<string[]>([]);
+  const [leadTags, setLeadTags] = useState<string[]>([]);
+  const [assignmentTags, setAssignmentTags] = useState<string[]>([]);
+  const [workshops, setWorkshops] = useState<AssignmentWorkshop[]>([]);
+  const [csvColumns, setCsvColumns] = useState(() => leadCsvColumns.map(([label]) => label));
   const [status, setStatus] = useState("");
   const [report, setReport] = useState<{ key: string; records: CallFlowCallRecord[]; failed?: boolean }>();
   const [campaign, setCampaign] = useState("");
@@ -57,6 +62,7 @@ export default function CrmAnalyticsPage() {
       if (!state?.dbEnabled || state.error) { setSyncError("Could not load live CallFlow data. Retrying automatically…"); return; }
       setSyncError("");
       if (Array.isArray(state.leads)) setLeads(state.leads.map(normalizeLead));
+      if (Array.isArray(state.workshops)) setWorkshops(state.workshops as AssignmentWorkshop[]);
       const integrations = state?.integrations as Record<string, unknown> | undefined;
       const callflow = integrations?.callflow as { callRecords?: unknown } | undefined;
       const response = await fetch("/api/admin/call-history-import", { cache: "no-store" });
@@ -113,12 +119,20 @@ export default function CrmAnalyticsPage() {
     }));
   }, [currentReport]);
 
+  const leadsById = useMemo(() => new Map(leads.map(lead => [lead.id, lead])), [leads]);
+  const assignmentsByLead = useMemo(() => {
+    const workshopTags = workshopAssignmentTags(workshops);
+    return new Map(leads.map(lead => [lead.id, leadAssignmentTags(lead, workshopTags)]));
+  }, [leads, workshops]);
+  const leadTagOptions = useMemo(() => [...new Set(leads.flatMap(lead => lead.tags))].sort(), [leads]);
+  const assignmentTagOptions = useMemo(() => [...new Set([...assignmentsByLead.values()].flat())].sort(), [assignmentsByLead]);
   const cities = useMemo(() => [...new Set(leads.map((lead) => lead.city.trim()).filter(Boolean))].sort(), [leads]);
   const leadsMatchingDetails = useMemo(() => {
     const query = leadSearch.trim().toLowerCase();
     const minimum = minMarks === "" ? null : Number(minMarks);
     const maximum = maxMarks === "" ? null : Number(maxMarks);
     return leads.filter((lead) => {
+      if (!matchesLeadReportTags(lead, leadTags, assignmentTags, assignmentsByLead.get(lead.id) ?? [])) return false;
       if (city && lead.city !== city) return false;
       if (category && lead.priority !== category) return false;
       if (stage && lead.stage !== stage) return false;
@@ -128,16 +142,14 @@ export default function CrmAnalyticsPage() {
       return [lead.name, lead.mobile, lead.email, lead.city, lead.interest, lead.source, lead.assignedTo, ...(lead.tags ?? [])]
         .some((value) => String(value ?? "").toLowerCase().includes(query));
     });
-  }, [category, city, leadSearch, leads, maxMarks, minMarks, stage]);
-  const salespersonName = team.find((person) => person.id === salesperson)?.name || salesperson;
-  const filteredLeads = leadsMatchingDetails.filter((lead) =>
-    !salesperson || lead.assignedSalesPersonId === salesperson || lead.assignedTo === salespersonName);
-
-  const hasLeadFilters = Boolean(city || category || stage || minMarks || maxMarks || leadSearch.trim());
+  }, [assignmentTags, assignmentsByLead, category, city, leadSearch, leadTags, leads, maxMarks, minMarks, stage]);
+  const hasLeadFilters = Boolean(city || category || stage || minMarks || maxMarks || leadSearch.trim() || leadTags.length || assignmentTags.length);
   const matchingLeadIds = useMemo(() => new Set(leadsMatchingDetails.map((lead) => lead.id)), [leadsMatchingDetails]);
   const filtered = useMemo(() => {
-    return filterCallReportRows(currentReport?.records ?? [], { salesperson, campaign, status }, hasLeadFilters ? matchingLeadIds : undefined);
-  }, [currentReport, salesperson, campaign, status, hasLeadFilters, matchingLeadIds]);
+    return filterCallReportRows(currentReport?.records ?? [], { salespeople: selectedSalespeople, campaign, status }, hasLeadFilters ? matchingLeadIds : undefined);
+  }, [currentReport, selectedSalespeople, campaign, status, hasLeadFilters, matchingLeadIds]);
+  const filteredLeadRows = useMemo(() => leadCallRows(filtered, leadsById, assignmentsByLead), [filtered, leadsById, assignmentsByLead]);
+  const filteredLeads = filteredLeadRows.map(({ lead }) => lead);
   const statusOptions = useMemo(() => [...new Set([...(currentReport?.records ?? []).map(callReportStatus), ...(status ? [status] : [])])].sort(), [currentReport, status]);
   const statusCounts = useMemo(() => callReportStatusCounts(filtered), [filtered]);
   const summary = useMemo(() => callSummary(filtered), [filtered]);
@@ -151,7 +163,7 @@ export default function CrmAnalyticsPage() {
   const conversionRate = summary.uniqueLeads ? Math.round(converted / summary.uniqueLeads * 100) : 0;
   const alerts = staff.filter((row) => row.total < 10 || (row.total >= 5 && row.connectionRate < 20));
   const bestHour = [...hours].sort((a, b) => b.connectionRate - a.connectionRate || b.total - a.total)[0];
-  const activeFilterCount = [city, category, stage, minMarks, maxMarks, leadSearch.trim(), salesperson, campaign, status].filter(Boolean).length;
+  const activeFilterCount = [city, category, stage, minMarks, maxMarks, leadSearch.trim(), selectedSalespeople.length, campaign, status, leadTags.length, assignmentTags.length].filter(Boolean).length;
   const todayRecords = useMemo(() => filterCallRecords(records, { from: today, to: today }), [records, today]);
   const liveTeam = useMemo(() => team.map((person) => {
     const rows = todayRecords.filter((record) => record.salespersonId === person.id || record.salespersonName === person.name);
@@ -176,20 +188,37 @@ export default function CrmAnalyticsPage() {
     setTo(today);
   }
   async function exportExcel() {
-    if (reportLoading || syncError || !currentReport || currentReport.failed) return;
+    if (!canExport) return;
     try {
       const XLSX = await import("xlsx");
       const workbook = XLSX.utils.book_new();
       const sheet = XLSX.utils.aoa_to_sheet([callReportHeaders, ...filtered.map((record) => [...callReportCells(record)])]);
       XLSX.utils.book_append_sheet(workbook, sheet, "Calls");
-      const person = salespeople.find(([id]) => id === salesperson)?.[1] || "all-salespeople";
+      const person = selectedSalespeople.length > 1 ? "selected-salespeople" : salespeople.find(([id]) => id === selectedSalespeople[0])?.[1] || "all-salespeople";
       XLSX.writeFile(workbook, `call-report-${person.replace(/[^a-z0-9_-]/gi, "-")}-${from}-to-${to}.xlsx`);
       setReportMessage(`${filtered.length} calls downloaded. Call times are in IST.`);
     } catch {
       setReportMessage("Could not download the call report. Try again.");
     }
   }
-  function resetLeadFilters() { setCity(""); setCategory(""); setStage(""); setMinMarks(""); setMaxMarks(""); setLeadSearch(""); }
+  const canExport = !reportLoading && !syncError && currentReport && !currentReport.failed;
+  function exportLeadCsv() {
+    if (!canExport || !csvColumns.length) return;
+    const file = new Blob(["\uFEFF", callingReportLeadCsv(filteredLeadRows, csvColumns)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `lead-data-report-${from}-to-${to}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setReportMessage(`${filteredLeadRows.length} leads downloaded.`);
+  }
+  function resetLeadFilters() {
+    setCity(""); setCategory(""); setStage(""); setMinMarks(""); setMaxMarks(""); setLeadSearch("");
+    setLeadTags([]); setAssignmentTags([]);
+  }
 
   return <AdminPlatformShell activeLabel="Call Analytics" description="Accurate Android call tracking, salesperson performance, conversion and lead-journey reporting." title="Call Analytics">
     {loading ? <div aria-live="polite" className="mb-4 rounded-2xl border border-indigo-100 bg-indigo-50 px-4 py-3 text-sm font-bold text-indigo-700">Loading live CallFlow analytics…</div> : null}
@@ -197,11 +226,16 @@ export default function CrmAnalyticsPage() {
       <div className="flex gap-2">{[[1,"Today"],[7,"7 days"],[30,"30 days"]].map(([days,label]) => <button className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-black hover:bg-slate-50" key={String(label)} onClick={() => preset(Number(days))}>{label}</button>)}</div>
       <Field label="From"><input className={inputClass} type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></Field>
       <Field label="To"><input className={inputClass} type="date" value={to} onChange={(event) => setTo(event.target.value)} /></Field>
-      <Field label="Salesperson"><select className={inputClass} value={salesperson} onChange={(event) => setSalesperson(event.target.value)}><option value="">All salespeople</option>{salespeople.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></Field>
+      <CheckboxMenu label="Salespersons" options={salespeople} selected={selectedSalespeople} onChange={setSelectedSalespeople} />
+      <CheckboxMenu label="Lead Tags" options={leadTagOptions.map(tag => [tag, tag])} selected={leadTags} onChange={setLeadTags} />
+      <CheckboxMenu label="Assignment Tags" options={assignmentTagOptions.map(tag => [tag, tag])} selected={assignmentTags} onChange={setAssignmentTags} />
       <Field label="Campaign"><select className={inputClass} value={campaign} onChange={(event) => setCampaign(event.target.value)}><option value="">All campaigns</option>{campaigns.map((name) => <option key={name}>{name}</option>)}</select></Field>
       <Field label="Status"><select className={inputClass} value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option>{statusOptions.map((value) => <option key={value}>{value}</option>)}</select></Field>
       <button disabled={loading} onClick={() => setRefreshVersion((value) => value + 1)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold disabled:opacity-40">Refresh calls</button>
-      <button className="ml-auto inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-black text-white disabled:opacity-40" disabled={reportLoading || Boolean(syncError) || !currentReport || currentReport.failed} onClick={exportExcel}><Download className="size-4" />Download call report</button>
+      <button className="ml-auto inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-black text-white disabled:opacity-40" disabled={!canExport} onClick={exportExcel}><Download className="size-4" />Download call report</button>
+      <CheckboxMenu label="Export lead CSV" options={leadCsvColumns.map(([label]) => [label, label])} selected={csvColumns} onChange={setCsvColumns}>
+        <button type="button" onClick={exportLeadCsv} disabled={!canExport || !csvColumns.length} className="mt-3 w-full rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-40">Export CSV</button>
+      </CheckboxMenu>
     </div><p className="mt-3 text-sm text-slate-600">Dates and call times are in IST. The Excel download contains the calls shown below.</p>{!validRange ? <p role="alert" className="mt-2 text-sm text-rose-700">Select a valid From and To date.</p> : null}{reportLoading ? <p role="status" className="mt-2 text-sm text-slate-500">Loading calls for the selected dates…</p> : null}{currentReport?.failed ? <p role="alert" className="mt-2 text-sm text-rose-700">Could not load the call report. Retrying automatically…</p> : null}{validRange && !reportLoading && !currentReport?.failed && !filtered.length ? <p className="mt-2 text-sm text-slate-500">No synced calls match these filters. Try a wider date range or check phone sync.</p> : null}{reportMessage ? <p role="status" className="mt-2 text-sm font-semibold text-indigo-700">{reportMessage}</p> : null}</section>
 
     {syncError ? <p role="status" className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-bold text-amber-800">{syncError}</p> : null}
@@ -221,7 +255,7 @@ export default function CrmAnalyticsPage() {
     </section>
 
     <section className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-black text-slate-950">Deep lead filters</h2><p className="text-xs font-semibold text-slate-500">Every selected filter is combined, so only leads matching all conditions are shown.</p></div><button className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black disabled:opacity-40" disabled={!activeFilterCount} onClick={() => { resetLeadFilters(); setSalesperson(""); setCampaign(""); setStatus(""); }}>Clear all filters</button></div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-black text-slate-950">Deep lead filters</h2><p className="text-xs font-semibold text-slate-500">Every selected filter is combined, so only leads matching all conditions are shown.</p></div><button className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black disabled:opacity-40" disabled={!activeFilterCount} onClick={() => { resetLeadFilters(); setSelectedSalespeople([]); setCampaign(""); setStatus(""); }}>Clear all filters</button></div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
         <Field label="City"><select className={inputClass} value={city} onChange={(event) => setCity(event.target.value)}><option value="">All cities</option>{cities.map((value) => <option key={value}>{value}</option>)}</select></Field>
         <Field label="Category"><select className={inputClass} value={category} onChange={(event) => setCategory(event.target.value as "" | LeadPriority)}><option value="">All categories</option><option>Hot</option><option>Warm</option><option>Cold</option></select></Field>
@@ -258,7 +292,7 @@ export default function CrmAnalyticsPage() {
 
     <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white"><Header title="Lead call journey" subtitle="Attempts, total conversation and latest outcome per lead"/><div className="overflow-x-auto"><table className={tableClass}><thead><tr>{["Lead","Salesperson","Attempts","Connected","Talk time","First call","Last call","Latest outcome"].map((value)=><th key={value}>{value}</th>)}</tr></thead><tbody>{journeys.slice(0,200).map((row)=><tr key={row.leadId}><td><p className="font-black">{row.leadName}</p><p className="text-xs text-slate-500">{row.phone}</p></td><td>{row.salesperson}</td><td>{row.attempts}</td><td>{row.connected}</td><td>{duration(row.totalTalkSeconds)}</td><td>{displayDate(row.firstCallAt)}</td><td>{displayDate(row.lastCallAt)}</td><td className="font-bold">{row.lastOutcome}</td></tr>)}{!journeys.length?<TableEmpty columns={8}/>:null}</tbody></table></div></section>
 
-    <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white"><Header title="Filtered leads report" subtitle="City, marks, category, stage and contact details for every matching lead"/><div className="overflow-x-auto"><table className={tableClass}><thead><tr>{["Lead","City","Marks","Category","Stage","Source","Interest","Owner"].map((value)=><th key={value}>{value}</th>)}</tr></thead><tbody>{filteredLeads.slice(0,500).map((lead)=><tr key={lead.id}><td><p className="font-black">{lead.name}</p><p className="text-xs text-slate-500">{lead.mobile}{lead.email ? ` · ${lead.email}` : ""}</p></td><td>{lead.city || "—"}</td><td><span className="font-black">{lead.score}</span>/100</td><td>{lead.priority || "—"}</td><td>{lead.stage}</td><td>{lead.source || "—"}</td><td>{lead.interest || "—"}</td><td>{lead.assignedTo || "Unassigned"}</td></tr>)}{!filteredLeads.length?<tr><td className="text-center font-bold text-slate-400" colSpan={8}>No leads match all selected filters.</td></tr>:null}</tbody></table></div></section>
+    <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white"><Header title="Filtered leads report" subtitle="One row per CRM lead with matching calls. The CSV shows attempts and the latest call within the selected filters."/><div className="overflow-x-auto"><table className={tableClass}><thead><tr>{["Lead","City","Marks","Category","Stage","Source","Interest","Owner"].map((value)=><th key={value}>{value}</th>)}</tr></thead><tbody>{filteredLeads.map((lead)=><tr key={lead.id}><td><p className="font-black">{lead.name}</p><p className="text-xs text-slate-500">{lead.mobile}{lead.email ? ` · ${lead.email}` : ""}</p></td><td>{lead.city || "—"}</td><td><span className="font-black">{lead.score}</span>/100</td><td>{lead.priority || "—"}</td><td>{lead.stage}</td><td>{lead.source || "—"}</td><td>{lead.interest || "—"}</td><td>{lead.assignedTo || "Unassigned"}</td></tr>)}{!filteredLeads.length?<tr><td className="text-center font-bold text-slate-400" colSpan={8}>No leads match all selected filters.</td></tr>:null}</tbody></table></div></section>
   </AdminPlatformShell>;
 }
 
@@ -270,3 +304,30 @@ function Panel({title,subtitle,children}:{title:string;subtitle:string;children:
 function Header({title,subtitle}:{title:string;subtitle:string}){return <div className="p-5"><h3 className="text-xl font-black">{title}</h3><p className="mt-1 text-sm font-semibold text-slate-500">{subtitle}</p></div>}
 function Empty(){return <p className="py-8 text-center text-sm font-bold text-slate-400">No call data for the selected filters.</p>}
 function TableEmpty({columns}:{columns:number}){return <tr><td className="text-center font-bold text-slate-400" colSpan={columns}>No call data for the selected filters.</td></tr>}
+
+function CheckboxMenu({label, options, selected, onChange, children}: {
+  label: string;
+  options: ReadonlyArray<readonly [string, string]>;
+  selected: string[];
+  onChange: (values: string[]) => void;
+  children?: ReactNode;
+}) {
+  return <details className="relative">
+    <summary className={`${inputClass} cursor-pointer`}>{label}{selected.length ? ` (${selected.length})` : ""}</summary>
+    <div className="absolute left-0 z-20 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-slate-200 bg-white p-3 shadow-lg">
+      <div className="mb-2 flex justify-between gap-2">
+        <button type="button" className="text-xs font-bold text-slate-700" onClick={() => onChange(options.map(([value]) => value))}>Select all</button>
+        <button type="button" className="text-xs font-bold text-slate-700" onClick={() => onChange([])}>Clear selection</button>
+      </div>
+      <div className="max-h-60 space-y-2 overflow-y-auto">
+        {options.map(([value, text]) => <label key={value} className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-0.5 accent-emerald-700" checked={selected.includes(value)}
+            onChange={event => onChange(event.target.checked ? [...selected, value] : selected.filter(item => item !== value))} />
+          <span>{text}</span>
+        </label>)}
+        {!options.length && <p className="text-xs text-slate-500">No options available.</p>}
+      </div>
+      {children}
+    </div>
+  </details>;
+}
