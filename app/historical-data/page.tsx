@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Database,
+  Download,
   Eye,
   Layers3,
   RefreshCw,
@@ -122,11 +123,9 @@ export default function HistoricalDataPage() {
     const timer = window.setTimeout(async () => {
       setLoadingRegistrations(true);
       setError("");
-      const params = new URLSearchParams({ limit: "50" });
-      if (selectedWorkshop) params.set("workshopId", selectedWorkshop.id);
+      const params = registrationFilters(selectedWorkshop, deferredRegistrationSearch, registrationStatus);
+      params.set("limit", "50");
       if (registrationCursor) params.set("cursor", registrationCursor);
-      if (deferredRegistrationSearch.trim()) params.set("query", deferredRegistrationSearch.trim());
-      if (registrationStatus !== "All") params.set("status", registrationStatus);
       try {
         const response = await fetch(`/api/crm/registrations?${params}`, {
           cache: "no-cache",
@@ -193,6 +192,8 @@ export default function HistoricalDataPage() {
     setCursorHistory([]);
   }
 
+  const exportParams = registrationFilters(selectedWorkshop, registrationSearch, registrationStatus);
+
   return (
     <AdminPlatformShell
       activeLabel="Historical Data"
@@ -239,7 +240,7 @@ export default function HistoricalDataPage() {
         {activeTab === "facilitators" ? <FacilitatorTable facilitators={filteredFacilitators} loading={loadingOverview} /> : null}
         {activeTab === "registrations" ? (
           <div>
-            <div className="grid gap-3 border-b border-slate-200 p-4 lg:grid-cols-[1fr_220px_auto]">
+            <div className="grid gap-3 border-b border-slate-200 p-4 xl:grid-cols-[1fr_180px_auto_auto]">
               <label className="relative block">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
                 <input
@@ -257,6 +258,13 @@ export default function HistoricalDataPage() {
                 <option value="All">All statuses</option><option value="Success">Success</option><option value="Failed">Failed</option><option value="Refund">Refund</option><option value="Paid">Paid</option><option value="Due">Due</option>
               </select>
               <button className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={resetRegistrationFilters} type="button"><RotateCcw className="size-4" />Reset</button>
+              <a
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-700"
+                download="historical-registrations.csv"
+                href={`/api/crm/registrations/export?${exportParams}`}
+              >
+                <Download className="size-4" /> Download CSV
+              </a>
             </div>
             <div className="border-b border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-600">{selectedWorkshop ? `Workshop: ${selectedWorkshop.name}` : "All historical registrations"}</div>
             <RegistrationTable loading={loadingRegistrations} registrations={registrations} />
@@ -272,6 +280,14 @@ export default function HistoricalDataPage() {
       </section>
     </AdminPlatformShell>
   );
+}
+
+function registrationFilters(workshop: Workshop | null, search: string, status: string) {
+  const params = new URLSearchParams();
+  if (workshop) params.set("workshopId", workshop.id);
+  if (search.trim()) params.set("query", search.trim());
+  if (status !== "All") params.set("status", status);
+  return params;
 }
 
 function Metric({ icon: Icon, label, loading, value }: { icon: typeof UsersRound; label: string; loading: boolean; value?: number }) {

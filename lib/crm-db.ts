@@ -1042,10 +1042,10 @@ export async function listCrmRegistrations(input: {
   query?: string;
   status?: string;
   workshopId?: string;
-}) {
+}, maxPageSize = 100) {
   await ensureCrmSchema();
   const pool = requirePool();
-  const limit = Math.min(100, Math.max(10, Number(input.limit) || 25));
+  const limit = Math.min(maxPageSize, Math.max(10, Number(input.limit) || 25));
   const values: unknown[] = [TENANT_ID];
   const conditions = ["registration.tenant_id = $1"];
   if (input.workshopId) {
