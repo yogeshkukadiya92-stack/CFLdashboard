@@ -2724,100 +2724,119 @@ export default function WorkshopMasterPage() {
       ) : null}
 
       {showData ? (
-        <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-black uppercase tracking-[0.2em] text-indigo-600">Total Workshops</p>
-              <h3 className="mt-2 text-2xl font-black text-slate-950">Workshop Master List</h3>
-              <p className="mt-1 text-sm text-slate-500">All saved workshops/products appear here. Search, edit, delete or export them.</p>
+        <section aria-labelledby="workshop-list-title" className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-xl font-black text-slate-950" id="workshop-list-title">Workshop Master List</h2>
+            <button
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-700 px-4 text-sm font-bold text-white hover:bg-emerald-800"
+              onClick={() => {
+                clearForm();
+                setShowData(false);
+              }}
+              type="button"
+            >
+              <Plus className="size-4" />
+              Create Workshop
+            </button>
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <MiniStat label="Total" value={records.length} />
+            <MiniStat label="Paid" value={paidCount} />
+            <MiniStat label="Free" value={freeCount} />
+            <MiniStat label="Historical" value={historicalCount} />
+          </div>
+
+          <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <div aria-label="Workshop status" className="grid grid-cols-2 gap-1 sm:flex sm:flex-wrap" role="group">
+              {(["active", "historical", "all", "untagged"] as const).map((scope) => (
+                <button
+                  aria-pressed={recordScope === scope}
+                  className={`min-h-10 rounded-lg px-3 text-sm font-bold capitalize ${recordScope === scope ? "bg-slate-950 text-white" : "bg-white text-slate-600 hover:bg-slate-100"}`}
+                  key={scope}
+                  onClick={() => setRecordScope(scope)}
+                  type="button"
+                >
+                  {scope === "untagged" ? `Untagged (${untaggedCount})` : scope}
+                </button>
+              ))}
             </div>
-            <div className="flex flex-wrap items-start justify-end gap-2">
-              <div className="grid grid-cols-4 gap-2 text-center">
-                <MiniStat label="Total" value={records.length} />
-                <MiniStat label="Paid" value={paidCount} />
-                <MiniStat label="Free" value={freeCount} />
-                <MiniStat label="Historical" value={historicalCount} />
-              </div>
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,12rem)_auto] sm:items-end">
+              <label className="block min-w-0 text-xs font-bold text-slate-600">
+                Search workshops
+                <span className="relative mt-1 block">
+                  <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    className="h-11 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm font-normal text-slate-900"
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Name, tag, type or facilitator"
+                    type="search"
+                    value={search}
+                  />
+                </span>
+              </label>
+              <WorkshopTagFilter {...workshopTagFilter} />
               <button
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white hover:bg-indigo-700"
+                className="min-h-11 justify-self-start rounded-lg px-3 text-sm font-semibold text-slate-600 hover:bg-slate-200 disabled:opacity-50"
+                disabled={!search && !workshopTagFilter.tag && recordScope === "active"}
                 onClick={() => {
-                  clearForm();
-                  setShowData(false);
+                  setSearch("");
+                  workshopTagFilter.setTag("");
+                  setRecordScope("active");
                 }}
                 type="button"
               >
-                Create Workshop
+                Reset filters
               </button>
             </div>
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex w-full flex-col gap-3 lg:max-w-3xl lg:flex-row">
-              <div className="flex rounded-xl border border-slate-200 p-1">
-                {(["active", "historical", "all", "untagged"] as const).map((scope) => (
-                  <button
-                    className={`rounded-lg px-3 py-2 text-sm font-bold capitalize ${recordScope === scope ? "bg-slate-950 text-white" : "text-slate-600 hover:bg-slate-50"}`}
-                    key={scope}
-                    onClick={() => setRecordScope(scope)}
-                    type="button"
-                  >
-                    {scope === "untagged" ? `Untagged (${untaggedCount})` : scope}
-                  </button>
-                ))}
-              </div>
-              <WorkshopTagFilter {...workshopTagFilter} />
-              <label className="relative block min-w-0 flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  className="w-full rounded-xl border border-slate-200 py-3 pl-10 pr-3 text-sm outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search workshop, tag, type, facilitator..."
-                  value={search}
-                />
-              </label>
-            </div>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <p aria-live="polite" className="text-sm text-slate-600">
+              Showing <strong className="text-slate-900">{filteredRecords.length}</strong> of {records.length} workshops
+            </p>
             <div className="flex flex-wrap gap-2">
-              <button className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm font-bold text-indigo-700 hover:bg-indigo-100" onClick={() => setAnalyticsPanel("cohort")} type="button">
+              <button className={workshopListButton} onClick={() => setAnalyticsPanel("cohort")} type="button">
                 <BarChart3 className="size-4" />
                 Cohort comparison
               </button>
-              <button className="inline-flex items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm font-bold text-violet-700 hover:bg-violet-100" onClick={() => setAnalyticsPanel("overlap")} type="button">
+              <button className={workshopListButton} onClick={() => setAnalyticsPanel("overlap")} type="button">
                 <UsersRound className="size-4" />
                 Workshop overlap
               </button>
-              <button className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-bold text-white hover:bg-slate-800" onClick={exportCsv} type="button">
+              <button className={workshopListButton} onClick={exportCsv} type="button">
                 <Download className="size-4" />
                 Export CSV
               </button>
             </div>
           </div>
 
-          <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200">
-            <table className="min-w-[760px] w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>{["Action", "Workshop", "Tag", "Type", "Facilitator", "Group", "Paid", "Batch"].map((head) => <th className="px-4 py-3" key={head}>{head}</th>)}</tr>
+          <div aria-label="Workshop list" className="mt-3 overflow-x-auto rounded-xl border border-slate-200" role="region" tabIndex={0}>
+            <table className="w-full min-w-[900px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-600">
+                <tr>{["Workshop", "Actions", "Tag", "Type", "Facilitator", "Group", "Payment", "Batch"].map((head) => <th className="whitespace-nowrap px-3 py-3" key={head} scope="col">{head}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredRecords.length ? filteredRecords.map((record) => (
-                  <tr className="hover:bg-indigo-50/40 [contain-intrinsic-size:auto_64px] [content-visibility:auto]" key={record.id}>
-                    <td className="px-4 py-4">
-                      <div className="flex gap-2">
+                  <tr className="hover:bg-slate-50 focus-within:bg-slate-50 [contain-intrinsic-size:auto_64px] [content-visibility:auto]" key={record.id}>
+                    <td className="min-w-[12rem] px-3 py-3">
+                      {record.archived ? <a className="text-left font-black text-amber-700 underline-offset-4 hover:underline" href="/historical-data">{record.name}</a> : <button className="text-left font-black text-indigo-700 underline-offset-4 hover:underline" onClick={() => openWorkshop(record)} type="button">{record.name}</button>}
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="flex gap-1">
                         {record.archived ? (
-                          <a aria-label={`View ${record.name} historical data`} className="grid size-9 place-items-center rounded-xl bg-amber-500 text-white hover:bg-amber-600" href="/historical-data" title="View historical data"><Archive className="size-4" /></a>
+                          <a aria-label={`View ${record.name} historical data`} className={`${workshopRowButton} text-amber-700 hover:bg-amber-50`} href="/historical-data" title="View historical data"><Archive className="size-4" /></a>
                         ) : (
                           <>
-                            <button aria-label="Edit registration link" className="grid size-9 place-items-center rounded-xl bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => setLinkWorkshop(record)} title="Edit registration link" type="button"><Link2 className="size-4" /></button>
-                            <button className="grid size-9 place-items-center rounded-xl bg-indigo-600 text-white hover:bg-indigo-700" onClick={() => editRecord(record)} title="Edit" type="button"><Edit3 className="size-4" /></button>
-                            <button className="grid size-9 place-items-center rounded-xl bg-violet-600 text-white hover:bg-violet-700" onClick={() => startDraftFromRecord(record)} title="Duplicate workshop form" type="button"><Files className="size-4" /></button>
-                            <button className="grid size-9 place-items-center rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100" onClick={() => setDeleteTarget(record)} title="Delete" type="button"><Trash2 className="size-4" /></button>
+                            <button aria-label="Edit registration link" className={`${workshopRowButton} text-slate-600 hover:bg-slate-100`} onClick={() => setLinkWorkshop(record)} title="Edit registration link" type="button"><Link2 className="size-4" /></button>
+                            <button aria-label="Edit workshop" className={`${workshopRowButton} text-slate-600 hover:bg-slate-100`} onClick={() => editRecord(record)} title="Edit" type="button"><Edit3 className="size-4" /></button>
+                            <button aria-label="Duplicate workshop form" className={`${workshopRowButton} text-slate-600 hover:bg-slate-100`} onClick={() => startDraftFromRecord(record)} title="Duplicate workshop form" type="button"><Files className="size-4" /></button>
+                            <button aria-label="Delete workshop" className={`${workshopRowButton} text-rose-700 hover:bg-rose-50`} onClick={() => setDeleteTarget(record)} title="Delete" type="button"><Trash2 className="size-4" /></button>
                           </>
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-4">
-                      {record.archived ? <a className="text-left font-black text-amber-700 underline-offset-4 hover:underline" href="/historical-data">{record.name}</a> : <button className="text-left font-black text-indigo-700 underline-offset-4 hover:underline" onClick={() => openWorkshop(record)} type="button">{record.name}</button>}
-                    </td>
-                    <td className="px-4 py-4">
+                    <td className="px-3 py-3">
                       {record.tag || (record.tags && record.tags.length > 0) ? (
                         <div className="flex flex-wrap items-center gap-1.5">
                           {(record.tags && record.tags.length > 0 ? record.tags : [record.tag!]).map((t, idx) => (
@@ -2834,6 +2853,7 @@ export default function WorkshopMasterPage() {
                           <button
                             className="inline-flex size-6 items-center justify-center rounded text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600"
                             onClick={() => openQuickTagModal(record)}
+                            aria-label="Edit tag"
                             title="Edit tag"
                             type="button"
                           >
@@ -2848,21 +2868,21 @@ export default function WorkshopMasterPage() {
                           type="button"
                         >
                           <Plus className="size-3" />
-                          <span>+ Add Tag</span>
+                          <span className="whitespace-nowrap">Add tag</span>
                         </button>
                       )}
                     </td>
-                    <td className="px-4 py-4">{record.type}</td>
-                    <td className="px-4 py-4">{record.facilitator}</td>
-                    <td className="px-4 py-4">{record.productGroup}</td>
-                    <td className="px-4 py-4">
-                      <span className={`rounded-full px-3 py-1 text-xs font-black ${record.paymentUnknown ? "bg-amber-50 text-amber-700" : record.isPaid ? "bg-slate-950 text-white" : "bg-emerald-50 text-emerald-700"}`}>
+                    <td className="px-3 py-3">{record.type}</td>
+                    <td className="px-3 py-3">{record.facilitator}</td>
+                    <td className="px-3 py-3">{record.productGroup}</td>
+                    <td className="px-3 py-3">
+                      <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${record.paymentUnknown ? "bg-amber-50 text-amber-700" : record.isPaid ? "bg-indigo-50 text-indigo-800" : "bg-emerald-50 text-emerald-700"}`}>
                         {record.paymentUnknown ? "Unknown" : record.isPaid ? "Paid" : "Free"}
                       </span>
                     </td>
-                    <td className="px-4 py-4">{record.legacyBatchCount ? `${record.legacyBatchCount} batches` : record.batch || "Main Batch"}</td>
+                    <td className="px-3 py-3">{record.legacyBatchCount ? `${record.legacyBatchCount} batches` : record.batch || "Main Batch"}</td>
                   </tr>
-                )) : <tr><td className="px-4 py-8 text-center text-slate-500" colSpan={8}>No workshop records yet.</td></tr>}
+                )) : <tr><td className="px-4 py-8 text-center text-slate-500" colSpan={8}>{records.length ? "No workshops match the current filters." : "No workshop records yet."}</td></tr>}
               </tbody>
             </table>
           </div>
@@ -5065,6 +5085,9 @@ function IconButton({ children, disabled, onClick, title, tone }: { children: Re
     </button>
   );
 }
+
+const workshopListButton = "inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-950";
+const workshopRowButton = "grid size-10 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white";
 
 function MiniStat({ label, value }: { label: string; value: number }) {
   return (
