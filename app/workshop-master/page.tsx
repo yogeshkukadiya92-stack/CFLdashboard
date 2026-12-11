@@ -4,6 +4,7 @@ import { registrationUtmFields } from "@/lib/registration-utm";
 import { featureGroups, primaryTag, type TagPolicy } from "@/lib/tag-features";
 
 import { filterRepeaterWorkshops } from "@/lib/repeater-workshops";
+import { amountInPaise, applyManualPayment, paymentBalance } from "@/lib/manual-workshop-payment";
 import { registrationPaymentLabel } from "@/lib/registration-payment-display";
 import { ensureLocationFields } from "@/lib/location-options";
 import { consumeWorkshopPanelUrl } from "@/lib/workshop-panel-url";
@@ -198,6 +199,7 @@ export default function WorkshopMasterPage() {
   const [showManualEntry, setShowManualEntry] = useState(false);
   const [savingManualEntry, setSavingManualEntry] = useState(false);
   const [manualEntryError, setManualEntryError] = useState("");
+  const [paymentEntryId, setPaymentEntryId] = useState<string | null>(null);
 
   const [name, setName] = useState("");
   const [pawSyncEnabled, setPawSyncEnabled] = useState<boolean | undefined>(undefined);
@@ -597,9 +599,10 @@ export default function WorkshopMasterPage() {
     const query = participantSearch.trim().toLowerCase();
     if (!query) return filteredParticipants;
     const digits = query.replace(/\D/g, "");
+    const mobileQuery = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
     return filteredParticipants.filter((entry) =>
       entry.fullName.toLowerCase().includes(query) ||
-      (digits.length > 0 && entry.mobile.replace(/\D/g, "").includes(digits))
+      (mobileQuery.length > 0 && entry.mobile.replace(/\D/g, "").includes(mobileQuery))
     );
   }, [filteredParticipants, participantSearch]);
   const followUpParticipants = useMemo(() => searchedParticipants.filter((entry) => {
@@ -1013,6 +1016,19 @@ export default function WorkshopMasterPage() {
       setManualEntryError("This mobile number is already registered in this workshop and batch.");
       return;
     }
+    const fee = selectedWorkshop.isPaid ? amountInPaise(selectedWorkshop.feesWithTax) ?? 0 : 0;
+    const initialPayment = String(form.get("initialPayment") || "");
+    const paise = initialPayment ? amountInPaise(initialPayment) : 0;
+    if (paise === null || paise > fee) {
+      setManualEntryError("Enter a payment within the workshop total, with up to two decimal places.");
+      return;
+    }
+    const balance = {
+      amountPaid: 0, amountDue: fee / 100,
+      status: fee > 0 ? "Due" as const : "Paid" as const,
+      paymentMode: "Full" as const
+    };
+    const payment = applyManualPayment(balance, paise);
     const entry: RegistrationEntry = {
       id: generateId(), workshopId: selectedWorkshop.id,
       workshopSlug: workshopSlug(selectedWorkshop.name), workshopTitle: selectedWorkshop.name,
@@ -1022,8 +1038,8 @@ export default function WorkshopMasterPage() {
       createdAt: new Date().toISOString(), source: "manual", whatsappVerificationStatus: "not_required",
       confirmationStatus: "pending", confirmationNote: String(form.get("note") || "").trim(),
       registrationStatus: "waiting", waitingReason: "manual",
-      paymentMode: "Full", amountPaid: 0, amountDue: Math.max(0, Number(selectedWorkshop.feesWithTax) || 0),
-      status: selectedWorkshop.isPaid ? "Due" : "Paid"
+      ...(payment ?? balance),
+      ...(payment ? { manualPaymentIds: [crypto.randomUUID()] } : {})
     };
     setSavingManualEntry(true);
     try {
@@ -1053,7 +1069,29 @@ export default function WorkshopMasterPage() {
     }
   }
 
+  function updatePaymentRegistration(registration: RegistrationEntry) {
+    setRegistrations((current) => {
+      const next = current.map((entry) => entry.id === registration.id ? registration : entry);
+      writeLocalCache(REGISTRATION_STORAGE_KEY, next);
+      return next;
+    });
+  }
+
+  function searchWorkshopParticipants(value: string) {
+    setParticipantSearch(value);
+    if (selectedWorkshop?.isPaid && /^[+\d\s().-]+$/.test(value) && /\d/.test(value)) {
+      setSelectedParticipantBatchId("all");
+      setFollowUpScope("all");
+      setHideWaitingParticipants(false);
+      setHideRepeaterParticipants(false);
+      setHideDuplicateParticipants(false);
+      setResponseFilters({ ...emptyResponseFilters });
+      setSelectedParticipantIds([]);
+    }
+  }
+
   function closeOpenedWorkshop() {
+    setPaymentEntryId(null);
     setShowManualEntry(false);
     setManualEntryError("");
     setSelectedWorkshopId(null);
@@ -3070,6 +3108,7 @@ export default function WorkshopMasterPage() {
                     {selectedWorkshop.batches?.length ? <label className="text-xs font-bold">Batch<select name="batchId" required defaultValue={selectedParticipantBatchId === "all" ? "" : selectedParticipantBatchId} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"><option value="">Select batch</option>{selectedWorkshop.batches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label> : null}
                     <label className="text-xs font-bold">Enquiry note<textarea name="note" maxLength={2000} rows={2} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100" /></label>
                   </fieldset>
+                  {selectedWorkshop.isPaid ? <NewEntryPayment key={selectedWorkshop.id} fee={amountInPaise(selectedWorkshop.feesWithTax) ?? 0} disabled={savingManualEntry} /> : null}
                   {manualEntryError && <p role="alert" className="mt-2 text-sm font-semibold text-red-700">{manualEntryError}</p>}
                   <div className="mt-3 flex gap-2"><button type="submit" disabled={savingManualEntry} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-black text-white disabled:opacity-50">{savingManualEntry ? "Saving…" : "Save entry"}</button><button type="button" disabled={savingManualEntry} onClick={() => setShowManualEntry(false)} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold">Cancel</button></div>
                 </form>
@@ -3181,7 +3220,7 @@ export default function WorkshopMasterPage() {
                       <input
                         aria-label="Search responses by name or mobile number"
                         className="min-h-8 w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-9 pr-9 text-xs font-semibold text-slate-800 outline-none placeholder:text-slate-400 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
-                        onChange={(event) => setParticipantSearch(event.target.value)}
+                        onChange={(event) => searchWorkshopParticipants(event.target.value)}
                         placeholder="Search by name or mobile number"
                         ref={participantSearchRef}
                         type="search"
@@ -3406,10 +3445,28 @@ export default function WorkshopMasterPage() {
                             <span className={`rounded-full px-3 py-1 text-xs font-black ${registrationPaymentLabel(entry, selectedWorkshop) !== "Due" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
                               {registrationPaymentLabel(entry, selectedWorkshop)}
                             </span>
-                            {registrationPaymentLabel(entry, selectedWorkshop) !== "Free" ? <div className="mt-1.5 grid grid-cols-2 gap-2 text-[10px] leading-4 text-slate-500">
-                              <p><span className="block font-bold uppercase text-slate-400">Paid</span>INR {entry.amountPaid.toLocaleString("en-IN")}</p>
-                              <p><span className="block font-bold uppercase text-slate-400">Due</span>INR {entry.amountDue.toLocaleString("en-IN")}</p>
-                            </div> : null}
+                            {selectedWorkshop.isPaid ? (
+                              <div className="mt-2 space-y-2">
+                                <PaymentAmounts {...paymentBalance(entry, selectedWorkshop.feesWithTax)} />
+                                {paymentEntryId === entry.id ? (
+                                  <ExistingEntryPayment
+                                    entry={entry}
+                                    onClose={() => setPaymentEntryId(null)}
+                                    onUpdate={updatePaymentRegistration}
+                                    workshopId={selectedWorkshop.id}
+                                    workshopFee={selectedWorkshop.feesWithTax}
+                                  />
+                                ) : (
+                                  <button
+                                    aria-label={`Add payment for ${entry.fullName}`}
+                                    className="rounded-lg border border-emerald-200 px-2 py-1 text-xs font-bold text-emerald-800 disabled:opacity-50"
+                                    disabled={paymentBalance(entry, selectedWorkshop.feesWithTax).pending === 0}
+                                    onClick={() => setPaymentEntryId(entry.id)}
+                                    type="button"
+                                  >Add Payment</button>
+                                )}
+                              </div>
+                            ) : null}
                           </td>
                           <td className="min-w-[130px] whitespace-normal px-2.5 py-2.5 text-[11px] leading-4">{formatSubmittedAt(entry.createdAt)}</td>
                         </tr>
@@ -5273,4 +5330,97 @@ function SalesPeoplePicker({ people, value, onChange }: { people: { id: string; 
       {!people.length && !value.length ? <span className="text-sm text-slate-500">No salespeople available</span> : null}
     </span>
   </span>;
+}
+
+
+function PaymentAmounts({ total, received, pending }: ReturnType<typeof paymentBalance>) {
+  return (
+    <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
+      {([["Total Amount", total], ["Received Amount", received], ["Pending Amount", pending]] as const).map(([label, amount]) => (
+        <div key={label}>
+          <dt className="font-semibold">{label}</dt>
+          <dd className="font-black">{(amount / 100).toLocaleString("en-IN", { style: "currency", currency: "INR" })}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function NewEntryPayment({ fee, disabled }: { fee: number; disabled: boolean }) {
+  const [amount, setAmount] = useState("");
+  const paise = amountInPaise(amount) ?? 0;
+  const received = paise <= fee ? paise : 0;
+
+  return (
+    <fieldset className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border border-emerald-200 bg-white p-3" disabled={disabled}>
+      <PaymentAmounts total={fee} received={received} pending={fee - received} />
+      <label className="text-xs font-bold">
+        Add Payment
+        <input className={`${inputClass} mt-1 block`} inputMode="decimal" max={fee / 100} min="0" name="initialPayment" onChange={(event) => setAmount(event.target.value)} placeholder="₹0.00" step="0.01" type="number" value={amount} />
+      </label>
+    </fieldset>
+  );
+}
+
+function ExistingEntryPayment({ entry, onClose, onUpdate, workshopId, workshopFee }: {
+  entry: RegistrationEntry;
+  onClose: () => void;
+  onUpdate: (entry: RegistrationEntry) => void;
+  workshopId: string;
+  workshopFee?: string;
+}) {
+  const [amount, setAmount] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const paymentId = useRef<string | null>(null);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    paymentId.current ??= crypto.randomUUID();
+    try {
+      const response = await fetch("/api/admin/registration-payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ registrationId: entry.id, workshopId, paymentId: paymentId.current, amount })
+      });
+      const result = await response.json();
+      if (result.registration) onUpdate(result.registration);
+      if (!response.ok) throw new Error(result.error || "Could not save the payment. Please try again.");
+      onClose();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not save the payment. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="min-w-40 space-y-2" onSubmit={save}>
+      <label className="block text-xs font-bold">
+        Add Payment
+        <input
+          autoFocus
+          className={`${inputClass} mt-1`}
+          disabled={saving}
+          inputMode="decimal"
+          max={paymentBalance(entry, workshopFee).pending / 100}
+          min="0.01"
+          onChange={(event) => { setAmount(event.target.value); paymentId.current = null; }}
+          placeholder="₹0.00"
+          required
+          step="0.01"
+          type="number"
+          value={amount}
+        />
+      </label>
+      {error ? <p className="text-xs font-semibold text-rose-700" role="alert">{error}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <button className="rounded-lg bg-emerald-600 px-2 py-1 text-xs font-bold text-white disabled:opacity-50" disabled={saving} type="submit">{saving ? "Saving…" : "Save payment"}</button>
+        <button className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold" disabled={saving} onClick={onClose} type="button">Cancel</button>
+      </div>
+    </form>
+  );
 }

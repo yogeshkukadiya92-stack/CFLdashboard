@@ -276,7 +276,19 @@ export async function upsertRegistrationRecord(client: Pick<PoolClient, "query">
   const insertSql = `
     INSERT INTO cfl_registration_records (external_id, workshop_id, batch_key, mobile_normalized, created_at, payload, updated_at)
     VALUES ($1, $2, $3, $4, $5, $6::jsonb, NOW())
-    ${insertOnly ? "ON CONFLICT (external_id) DO NOTHING" : "ON CONFLICT (external_id) DO UPDATE SET payload = EXCLUDED.payload, workshop_id = EXCLUDED.workshop_id, batch_key = EXCLUDED.batch_key, mobile_normalized = EXCLUDED.mobile_normalized, updated_at = NOW()"}
+    ${insertOnly ? "ON CONFLICT (external_id) DO NOTHING" : `
+      ON CONFLICT (external_id) DO UPDATE SET
+        payload = EXCLUDED.payload || CASE WHEN cfl_registration_records.payload ? 'manualPaymentIds'
+          THEN jsonb_build_object(
+            'manualPaymentIds', cfl_registration_records.payload->'manualPaymentIds',
+            'amountPaid', cfl_registration_records.payload->'amountPaid',
+            'amountDue', cfl_registration_records.payload->'amountDue',
+            'paymentMode', cfl_registration_records.payload->'paymentMode',
+            'status', cfl_registration_records.payload->'status'
+          ) ELSE '{}'::jsonb END,
+        workshop_id = EXCLUDED.workshop_id, batch_key = EXCLUDED.batch_key,
+        mobile_normalized = EXCLUDED.mobile_normalized, updated_at = NOW()
+    `}
     RETURNING external_id
   `;
   const result = await client.query(enqueue ? `WITH inserted AS (${insertSql}), jobs AS (

@@ -267,6 +267,7 @@ export interface RegistrationEntry {
   email: string;
   city: string;
   facilitator?: string;
+  manualPaymentIds?: string[];
   paymentMode: "Full" | "Part";
   amountPaid: number;
   amountDue: number;
