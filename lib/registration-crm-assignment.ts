@@ -39,7 +39,7 @@ export function ensureRegistrationCrmAssignment(
   }
   const decision = resolveSmartLeadAssignment(registration, settings.leadAssignmentRules, people, leads,
     settings.assignedSalesPersonIds?.length ? settings.assignedSalesPersonIds : settings.assignedSalesPersonId,
-    "least-active");
+    people.some(person => person.assignmentAvailabilityUpdatedAt) ? "round-robin" : "least-active");
   // Keep one unassigned CRM record visible while waiting for an available owner.
   const next = existing && !decision.salesPersonId ? leads
     : upsertLeadFromRegistration(leads, registration, people, decision.salesPersonId);

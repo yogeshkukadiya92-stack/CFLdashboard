@@ -35,6 +35,7 @@ export type SalesPersonForAssignment = {
   name?: unknown;
   isActive?: unknown;
   acceptingLeads?: unknown;
+  assignmentAvailabilityUpdatedAt?: unknown;
   activeLeadCount?: unknown;
   maxActiveLeads?: unknown;
 };
@@ -131,6 +132,24 @@ function chooseByStrategy(
   return ordered[stableNumber(registration.id ?? `${registrationDay(registration.createdAt)}:${registration.city}`) % ordered.length];
 }
 
+// Use the number of previous turns, never the gap between individual workloads.
+// Include closed leads so closing a deal does not move the rotation backwards.
+function nextWorkshopOwner(title: string, people: SalesPersonForAssignment[], leads: LeadForAssignment[]) {
+  if (people.length < 2) return people[0];
+  const team = [...people].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const ids = new Set(team.map(person => String(person.id)));
+  const names = new Set(team.map(person => normalize(person.name)));
+  let turns = 0;
+  for (const lead of leads) {
+    if (lead.assignedSalesPersonId ? !ids.has(String(lead.assignedSalesPersonId)) : !names.has(normalize(lead.assignedTo))) continue;
+    if (normalize(lead.interest) === title || (Array.isArray(lead.sourceDetails) && lead.sourceDetails.some(detail => {
+      const source = normalize(detail);
+      return source === title || source.endsWith(`: ${title}`);
+    }))) turns++;
+  }
+  return team[turns % team.length];
+}
+
 export function resolveSmartLeadAssignment(
   registration: RegistrationForAssignment,
   rules: WorkshopLeadAssignmentRule[] | undefined,
@@ -140,6 +159,7 @@ export function resolveSmartLeadAssignment(
   fallbackStrategy: LeadAssignmentStrategy = "least-active"
 ): LeadAssignmentDecision {
   const counts = activeLeadCounts(leads, salesPeople);
+  const workshopTitle = normalize(registration.workshopTitle);
   const orderedRules = (Array.isArray(rules) ? rules : [])
     .map((rule, index) => ({ rule, index }))
     .sort((left, right) => (left.rule.priority ?? left.index) - (right.rule.priority ?? right.index));
@@ -149,8 +169,10 @@ export function resolveSmartLeadAssignment(
     const eligible = eligiblePeople(salesPeople, counts, rule.maxActiveLeads);
     const strategy = rule.strategy ?? (rule.salesPersonId ? "fixed" : "least-active");
     const pool = rule.salesPersonIds;
+    const members = pool?.length ? eligible.filter(person => pool.includes(String(person.id))) : [];
+    const rotate = Boolean(workshopTitle && pool?.length && (!rule.strategy || rule.strategy === "round-robin"));
     const selected = pool?.length
-      ? chooseByStrategy("least-active", registration, eligible.filter((person) => pool.includes(String(person.id))), counts)
+      ? rotate ? nextWorkshopOwner(workshopTitle, members, leads) : chooseByStrategy("least-active", registration, members, counts)
       : rule.salesPersonId
       ? eligible.find((person) => String(person.id ?? "") === rule.salesPersonId)
       : chooseByStrategy(strategy, registration, eligible, counts);
@@ -160,7 +182,7 @@ export function resolveSmartLeadAssignment(
         salesPersonId: id,
         salesPersonName: String(selected.name ?? ""),
         ruleId: rule.id,
-        strategy: pool?.length ? "least-active" : strategy,
+        strategy: rotate ? "round-robin" : pool?.length ? "least-active" : strategy,
         reason: `Matched priority rule ${rule.id}`,
         activeLeadCount: counts.get(id) ?? 0
       };
@@ -169,26 +191,22 @@ export function resolveSmartLeadAssignment(
 
   const defaultIds = Array.isArray(defaultSalesPersonId) ? defaultSalesPersonId.map(String) : [String(defaultSalesPersonId ?? "")];
   const available = eligiblePeople(salesPeople, counts);
-  const workshopTitle = normalize(registration.workshopTitle);
-  // Balance a selected workshop team within that workshop. Historical CRM
-  // imports from other workshops must not monopolize incoming registrations.
-  // Global counts still enforce each salesperson's workload limit above.
-  const distributionCounts = defaultIds.length > 1 && workshopTitle
-    ? activeLeadCounts(leads.filter((lead) => normalize(lead.interest) === workshopTitle
-      || (Array.isArray(lead.sourceDetails) && lead.sourceDetails.some((detail) => {
-        const source = normalize(detail);
-        return source === workshopTitle || source.endsWith(`: ${workshopTitle}`);
-      }))), salesPeople.map((person) => ({ ...person, activeLeadCount: 0 })))
-    : counts;
-  const defaultPerson = chooseByStrategy("least-active", registration, available.filter((person) => defaultIds.includes(String(person.id ?? ""))), distributionCounts);
-  const selected = defaultPerson ?? chooseByStrategy(fallbackStrategy, registration, available, counts);
+  const members = available.filter(person => defaultIds.includes(String(person.id)));
+  const rotate = Boolean(workshopTitle && defaultIds.length > 1);
+  const defaultPerson = rotate ? nextWorkshopOwner(workshopTitle, members, leads)
+    : chooseByStrategy("least-active", registration, members, counts);
+  const rotateFallback = workshopTitle && fallbackStrategy === "round-robin";
+  const selected = defaultPerson ?? (rotateFallback ? nextWorkshopOwner(workshopTitle, available, leads)
+    : chooseByStrategy(fallbackStrategy, registration, available, counts));
   if (!selected) return { salesPersonId: "", salesPersonName: "", strategy: "unassigned", reason: "No available sales person matched", activeLeadCount: 0 };
+  const defaultStrategy = rotate ? "round-robin" : defaultIds.length > 1 ? "least-active" : "fixed";
+  const defaultReason = rotate ? "Balanced selected team within this workshop" : "Used default sales person";
   const id = String(selected.id ?? "");
   return {
     salesPersonId: id,
     salesPersonName: String(selected.name ?? ""),
-    strategy: defaultPerson ? (defaultIds.length > 1 ? "least-active" : "fixed") : fallbackStrategy,
-    reason: defaultPerson ? (defaultIds.length > 1 && workshopTitle ? "Balanced selected team within this workshop" : "Used default sales person") : `Used ${fallbackStrategy} fallback`,
+    strategy: defaultPerson ? defaultStrategy : fallbackStrategy,
+    reason: defaultPerson ? defaultReason : `Used ${fallbackStrategy} fallback`,
     activeLeadCount: counts.get(id) ?? 0
   };
 }

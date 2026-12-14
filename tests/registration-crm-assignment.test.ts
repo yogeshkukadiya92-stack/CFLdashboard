@@ -90,3 +90,27 @@ test("creating a registration lead never evicts existing CRM history at 10000 re
   assert.ok(result.leads.some(lead => lead.id === "old-9999"));
   assert.equal(result.receipt.crmAssignmentStatus, "assigned");
 });
+
+test("resuming a third owner rotates new leads without catching up old workloads", () => {
+  const team = ["Diksha", "Prakash", "Nitish"].map(name => ({ id: name, name }));
+  const ids = team.map(person => person.id);
+  for (const config of [
+    { assignedSalesPersonIds: ids },
+    { leadAssignmentRules: [{ id: "team", salesPersonIds: ids, salesPersonId: ids[0] }] },
+    {}
+  ]) {
+    let leads: ReturnType<typeof normalizeLead>[] = [];
+    const owners = [];
+    for (let i = 0; i < 39; i++) {
+      const available = team.map(person => ({ ...person, acceptingLeads: i >= 30 || person.name !== "Nitish",
+        assignmentAvailabilityUpdatedAt: i >= 30 && person.name === "Nitish" ? "2026-11-24T07:00:00Z" : undefined }));
+      const result = ensureRegistrationCrmAssignment(leads, { ...registration(String(9000000000 + i)), id: String(i) }, available, config);
+      leads = result.leads;
+      owners.push(result.receipt.crmSalesPersonId);
+    }
+    assert.equal(owners.slice(0, 30).includes("Nitish"), false);
+    for (let start = 30; start < 39; start += 3) {
+      assert.deepEqual(new Set(owners.slice(start, start + 3)), new Set(ids));
+    }
+  }
+});
