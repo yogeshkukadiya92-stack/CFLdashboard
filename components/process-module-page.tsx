@@ -1,9 +1,10 @@
 "use client";
 
+import { readWorkshopRows, workshopMobile } from "@/lib/workshop-import";
 import { WorkshopTagFilter, useWorkshopTagFilter } from "@/components/workshop-tag-filter";
 import { AdminPlatformShell } from "@/components/admin-platform-shell";
 import { ConfirmDialog } from "@/components/dashboard/confirm-dialog";
-import { hydrateLiveState, readLocalArray, saveLiveState } from "@/lib/live-state";
+import { hydrateLiveState, readLocalArray, saveLiveState, writeLiveStateToLocalStorage } from "@/lib/live-state";
 import { upsertLeadFromRegistration } from "@/lib/lead-utils";
 import { processPageConfigs, type ProcessField } from "@/lib/process-pages";
 import { generateId } from "@/lib/utils";
@@ -1442,17 +1443,26 @@ function ImportWorkshopDataWorkflow() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [review, setReview] = useState<{ valid: number; errors: string[] } | null>(null);
+  const importId = useRef("");
   const [targetWorkshop, setTargetWorkshop] = useState<WorkshopMasterRecord | null>(null);
+  const [workshopError, setWorkshopError] = useState("");
+  const [loadingWorkshop, setLoadingWorkshop] = useState(true);
 
   useEffect(() => {
     async function loadTargetWorkshop() {
-      await hydrateLiveState();
-      const workshopId = new URLSearchParams(window.location.search).get("workshopId");
-      if (!workshopId) return;
-      const workshop = readLocalStorageArray<WorkshopMasterRecord>(WORKSHOP_MASTER_STORAGE_KEY)
-        .find((item) => item.id === workshopId);
-      if (workshop) setTargetWorkshop(workshop);
-      else setError("The selected workshop could not be found. Return to Workshop Master and open it again.");
+      try {
+        const workshopId = new URLSearchParams(window.location.search).get("workshopId");
+        if (!workshopId) return;
+        await hydrateLiveState();
+        const workshop = readLocalStorageArray<WorkshopMasterRecord>(WORKSHOP_MASTER_STORAGE_KEY)
+          .find((item) => item.id === workshopId);
+        if (workshop) setTargetWorkshop(workshop);
+        else setWorkshopError("The selected workshop could not be found. Return to Workshop Master and open it again.");
+      } finally {
+        setLoadingWorkshop(false);
+      }
     }
     loadTargetWorkshop();
   }, []);
@@ -1464,7 +1474,7 @@ function ImportWorkshopDataWorkflow() {
     const row = targetWorkshop
       ? ["Sample Client", "+91 00000 00000", "sample@example.com", "Surat", targetWorkshop.batch || "Main Batch", "SUCCESS", "0"]
       : ["Sample Workshop", "Sample Client", "+91 00000 00000", "sample@example.com", "Surat", "Sample Batch", "SUCCESS", "0"];
-    const csv = [headers, row].map((items) => items.map((item) => `"${item}"`).join(",")).join("\n");
+    const csv = [headers, row].map((items) => items.map((item) => `"${item.replaceAll('"', '""')}"`).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -1475,6 +1485,7 @@ function ImportWorkshopDataWorkflow() {
   }
 
   async function upload() {
+    if (loadingWorkshop || workshopError) return;
     setSuccess("");
     if (!file) {
       setError("Please choose a CSV or Excel file before upload.");
@@ -1484,31 +1495,68 @@ function ImportWorkshopDataWorkflow() {
       setError("Import file is too large. Please upload a file under 8 MB.");
       return;
     }
+    if (!/\.(csv|xlsx|xls)$/i.test(file.name)) {
+      setError("Unsupported file format. Choose a .csv, .xlsx or .xls file.");
+      return;
+    }
 
     setError("");
     setUploading(true);
+    setProgress("Reading file…");
+    let failureMessage = "The spreadsheet reader could not load. Refresh the page and try again.";
     try {
       const XLSX = await import("xlsx");
-      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
-      const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
-      if (!rows.length) throw new Error("The selected file has no data rows.");
+      failureMessage = "The file could not be opened. Save it again as CSV or Excel and try again.";
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const rows = readWorkshopRows(XLSX, bytes, file.name);
+      if (!rows.length) {
+        setError("The first sheet has no data rows. Add registrations below the header row.");
+        return;
+      }
       if (rows.length > MAX_WORKSHOP_IMPORT_ROWS) {
-        throw new Error(`Import file has too many rows. Please keep workshop imports under ${MAX_WORKSHOP_IMPORT_ROWS.toLocaleString("en-IN")} rows.`);
+        setError(`Import file has too many rows. Upload at most ${MAX_WORKSHOP_IMPORT_ROWS.toLocaleString("en-IN")} rows per file.`);
+        return;
       }
 
+      const requiredColumns = [
+        ...(targetWorkshop ? [] : [{ label: "Workshop Name", aliases: ["workshopname", "workshop"] }]),
+        { label: "Client Name", aliases: ["clientname", "membername", "name", "fullname"] },
+        { label: "Mobile", aliases: ["mobile", "mobileno", "phone", "phonenumber"] }
+      ];
+      const normalizeHeader = (header: string) => header.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const headers = Object.keys(rows[0]).map(normalizeHeader);
+      const isLeadExport = headers.includes("leadstatus") && headers.includes("formname");
+      const missingColumns = requiredColumns.filter(({ aliases }) => !aliases.some((alias) => headers.includes(alias)));
+      if (missingColumns.length) {
+        setError(`Missing required columns in the first row: ${missingColumns.map(({ label }) => label).join(", ")}. Use the headers from Download Sample.`);
+        return;
+      }
+
+      // Keep row IDs stable if the selected file is retried after a partial upload.
+      importId.current ||= crypto.randomUUID();
+      const rowErrors: string[] = [];
       const payloads = rows.map((row, rowIndex) => {
         const value = (aliases: string[]) => {
-          const entry = Object.entries(row).find(([key]) => aliases.includes(key.toLowerCase().replace(/[^a-z0-9]/g, "")));
+          const entry = Object.entries(row).find(([key]) => aliases.includes(normalizeHeader(key)));
           return String(entry?.[1] ?? "").trim();
         };
         const workshop = targetWorkshop?.name || value(["workshopname", "workshop"]);
-        const fullName = value(["clientname", "membername", "name"]);
-        const mobileDigits = value(["mobile", "mobileno", "phone"]).replace(/\D/g, "").slice(-10);
-        if (!workshop || !fullName || mobileDigits.length < 10) return null;
+        const fullName = value(["clientname", "membername", "name", "fullname"]);
+        const mobileDigits = workshopMobile(value(["mobile", "mobileno", "phone", "phonenumber"]));
+        const problems = [
+          !workshop && "Workshop Name is blank",
+          !fullName && "Client Name is blank",
+          !mobileDigits && "Enter a 10-digit mobile number, optionally prefixed with +91"
+        ].filter(Boolean);
+        if (problems.length) {
+          rowErrors.push(`Row ${Number(row.__rowNum__ ?? rowIndex + 1) + 1}: ${problems.join(", ")}.`);
+          return null;
+        }
         const paymentStatus = value(["paymentstatus", "status"]).toLowerCase();
         const amount = Math.max(0, Number(value(["amount", "paidamount"])) || 0);
-        const paid = !paymentStatus.includes("fail") && !paymentStatus.includes("pending") && !paymentStatus.includes("due");
+        const paid = isLeadExport
+          ? ["paid", "success", "completed"].includes(paymentStatus)
+          : !paymentStatus.includes("fail") && !paymentStatus.includes("pending") && !paymentStatus.includes("due");
         const workshopKey = workshop.normalize("NFKC").toLocaleLowerCase("en-IN").replace(/\s+/g, "-").slice(0, 150);
         return {
           amountDue: paid ? 0 : amount,
@@ -1519,7 +1567,7 @@ function ImportWorkshopDataWorkflow() {
           email: value(["email", "emailid"]),
           facilitator: value(["facilitator", "facilitatorname", "fname"]) || targetWorkshop?.facilitator || "CFL Facilitator",
           fullName,
-          id: `bulk-${targetWorkshop?.id || workshopKey}-${mobileDigits}-${Date.now()}-${rowIndex + 2}`,
+          id: `bulk-${targetWorkshop?.id || workshopKey}-${mobileDigits}-${importId.current}-${rowIndex + 2}`,
           mobile: mobileDigits,
           paymentMode: "Full",
           source: "manual",
@@ -1529,39 +1577,53 @@ function ImportWorkshopDataWorkflow() {
           workshopTitle: workshop
         };
       });
-      const invalidRows = payloads.filter((payload) => !payload).length;
-      if (invalidRows) throw new Error(`${invalidRows} row(s) are missing workshop, client name, or valid mobile.`);
+      if (rowErrors.length && !review) {
+        setReview({ valid: rows.length - rowErrors.length, errors: rowErrors });
+        return;
+      }
 
       const validPayloads = payloads.filter((payload): payload is NonNullable<typeof payload> => Boolean(payload));
       let imported = 0;
-      for (let index = 0; index < validPayloads.length; index += 10) {
-        const group = validPayloads.slice(index, index + 10);
-        const responses = await Promise.all(group.map((payload) => fetch("/api/crm/registrations", {
-          body: JSON.stringify(payload),
-          headers: { "Content-Type": "application/json" },
-          method: "POST"
-        })));
-        const failedRows = responses.filter((response) => !response.ok).length;
-        if (failedRows) throw new Error(`${failedRows} registration row(s) could not be saved.`);
-        imported += group.length;
+      try {
+        for (let index = 0; index < validPayloads.length; index += 100) {
+          setProgress(`Saving registrations… ${imported} of ${validPayloads.length} confirmed`);
+          const group = validPayloads.slice(index, index + 100);
+          const response = await fetch("/api/crm/registrations/import", {
+            body: JSON.stringify(group),
+            headers: { "Content-Type": "application/json" },
+            method: "POST",
+            signal: AbortSignal.timeout(60_000)
+          });
+          const result = await response.json().catch(() => null);
+          if (!response.ok || result?.imported !== group.length) {
+            const reason = result?.error || `The server could not confirm this batch (HTTP ${response.status}).`;
+            setError(`${reason} ${imported} of ${validPayloads.length} rows confirmed.`);
+            return;
+          }
+          imported += result.imported;
+        }
+      } catch {
+        setError(`The connection was interrupted or timed out. ${imported} of ${validPayloads.length} rows confirmed. Retry with the same file selected.`);
+        return;
+      } finally {
+        if (imported) {
+          const confirmed = validPayloads.slice(0, imported);
+          const importedIds = new Set(confirmed.map(row => row.id));
+          const current = readLocalStorageArray<Record<string, unknown>>(REGISTRATION_STORAGE_KEY);
+          writeLiveStateToLocalStorage({
+            registrations: [...confirmed, ...current.filter(row => !importedIds.has(String(row.id ?? "")))]
+          });
+        }
       }
-      await hydrateLiveState();
-      const currentRegistrations = readLocalStorageArray<Record<string, unknown>>(REGISTRATION_STORAGE_KEY);
-      const importedIds = new Set(validPayloads.map((payload) => payload.id));
-      const saved = await saveLiveState({
-        registrations: [
-          ...validPayloads,
-          ...currentRegistrations.filter((registration) => !importedIds.has(String(registration.id ?? "")))
-        ].slice(0, 5000)
-      });
-      if (!saved) throw new Error("Rows reached CRM, but the Workshop Master sync failed. Please retry the upload.");
-      setSuccess(`${imported} workshop registration rows imported successfully.`);
+      setSuccess(`${imported} workshop registration rows imported successfully.${rowErrors.length ? " Skipped " + rowErrors.length + " invalid row(s)." : ""}`);
+      importId.current = "";
       setFile(null);
       setFileName("");
-    } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : "Workshop import failed.");
+    } catch {
+      setError(failureMessage);
     } finally {
       setUploading(false);
+      setProgress("");
     }
   }
 
@@ -1604,9 +1666,13 @@ function ImportWorkshopDataWorkflow() {
             <span className="mb-3 block text-sm font-black text-slate-700">Choose File</span>
             <input
               accept=".csv,.xlsx,.xls"
+              disabled={uploading}
               className="block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm file:mr-4 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-4 file:py-2 file:text-sm file:font-bold file:text-indigo-700 hover:file:bg-indigo-100"
               onChange={(event) => {
                 const nextFile = event.target.files?.[0] ?? null;
+                importId.current = "";
+                event.currentTarget.value = "";
+                setReview(null);
                 setFile(nextFile);
                 setFileName(nextFile?.name ?? "");
                 setError("");
@@ -1620,17 +1686,26 @@ function ImportWorkshopDataWorkflow() {
             Selected file: <span className="font-black text-slate-950">{fileName || "No file chosen"}</span>
           </div>
 
-          {error ? <p className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{error}</p> : null}
+          {review ? (
+            <div role="alert" className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+              <strong>{review.errors.length} invalid row(s). {file && (review.valid ? "Choose a corrected file or import only valid rows." : "Choose a corrected file.")}</strong>
+              <ul className="mt-2 max-h-40 overflow-auto">
+                {review.errors.map(message => <li key={message}>{message}</li>)}
+              </ul>
+            </div>
+          ) : null}
+          {progress ? <p role="status" className="mt-4 text-sm font-semibold text-slate-600">{progress}</p> : null}
+          {workshopError || error ? <p role="alert" className="mt-4 whitespace-pre-line rounded-xl bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{workshopError || error}</p> : null}
           {success ? <p className="mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700">{success}</p> : null}
 
           <button
             className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#4B4B4B] px-6 py-3 text-sm font-black text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-70"
-            disabled={uploading || !file}
+            disabled={uploading || loadingWorkshop || Boolean(workshopError) || !file || review?.valid === 0}
             onClick={upload}
             type="button"
           >
             {uploading ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-            {uploading ? "Uploading..." : "Upload"}
+            {uploading ? "Uploading..." : review && file ? `Import ${review.valid} valid rows only` : "Upload"}
           </button>
         </div>
 

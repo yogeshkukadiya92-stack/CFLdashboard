@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { getAppState, getDbPool, saveAppState } from "@/lib/db";
+import { ensurePersistenceTable, ensureRegistrationRecordsTable, getAppState, getDbPool, saveAppState, upsertRegistrationRecord } from "@/lib/db";
 
 const TENANT_ID = "cfl";
 const MAX_IMPORT_BATCH_SIZE = 1000;
@@ -1315,9 +1315,38 @@ export async function deleteCrmClient(id: string) {
 }
 
 export async function upsertLiveRegistration(input: Record<string, unknown>) {
+  return writeLiveRegistrations([input], false);
+}
+
+export async function importLiveRegistrations(rows: Record<string, unknown>[]) {
+  return writeLiveRegistrations(rows, true);
+}
+
+async function writeLiveRegistrations(rows: Record<string, unknown>[], persistWorkshopRecords: boolean) {
   await ensureCrmSchema();
-  const pool = requirePool();
-  const client = await pool.connect();
+  if (persistWorkshopRecords) {
+    await ensurePersistenceTable();
+    await ensureRegistrationRecordsTable();
+  }
+  const client = await requirePool().connect();
+  try {
+    await client.query("BEGIN");
+    for (const row of rows) {
+      // A retry can include committed rows if the first response was lost.
+      if (persistWorkshopRecords && !(await upsertRegistrationRecord(client, row, true))) continue;
+      await upsertCrmRegistration(client, row);
+    }
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function upsertCrmRegistration(client: PoolClient, input: Record<string, unknown>) {
   const name = String(input.fullName ?? "Guest").trim();
   const mobile = String(input.mobile ?? "").trim();
   const email = String(input.email ?? "").trim();
@@ -1335,81 +1364,71 @@ export async function upsertLiveRegistration(input: Record<string, unknown>) {
   const batchNormalized = `${workshopNormalized}:${batchName.toLowerCase()}`;
   const facilitatorNormalized = mergeNameKey(facilitatorName);
 
-  try {
-    await client.query("BEGIN");
-    const facilitator = await client.query<{ id: string }>(`
-      INSERT INTO crm_facilitators (tenant_id, name, normalized_name, is_legacy)
-      VALUES ($1, $2, $3, FALSE)
-      ON CONFLICT (tenant_id, normalized_name) DO UPDATE SET updated_at = NOW()
-      RETURNING id
-    `, [TENANT_ID, facilitatorName, facilitatorNormalized]);
-    const workshop = await client.query<{ id: string }>(`
-      INSERT INTO crm_workshop_masters (
-        tenant_id, name, normalized_name, default_facilitator_id,
-        workshop_type, product_group, payment_type, archived, is_legacy
-      ) VALUES ($1, $2, $3, $4, 'Workshop', 'Live', 'Known', FALSE, FALSE)
-      ON CONFLICT (tenant_id, normalized_name) DO UPDATE SET
-        archived = FALSE,
-        updated_at = NOW()
-      RETURNING id
-    `, [TENANT_ID, workshopName, workshopNormalized, facilitator.rows[0].id]);
-    const batch = await client.query<{ id: string }>(`
-      INSERT INTO crm_workshop_batches (
-        tenant_id, workshop_id, facilitator_id, source_workshop_name,
-        normalized_source_name, batch_label, archived, is_legacy
-      ) VALUES ($1, $2, $3, $4, $5, $6, FALSE, FALSE)
-      ON CONFLICT (tenant_id, normalized_source_name) DO UPDATE SET
-        facilitator_id = EXCLUDED.facilitator_id,
-        archived = FALSE,
-        updated_at = NOW()
-      RETURNING id
-    `, [TENANT_ID, workshop.rows[0].id, facilitator.rows[0].id, `${workshopName} - ${batchName}`, batchNormalized, batchName]);
-    const crmClient = await client.query<{ id: string }>(`
-      INSERT INTO crm_clients (
-        tenant_id, identity_key, name, mobile, mobile_normalized, valid_mobile,
-        email, city, status, source, first_registered_at, last_registered_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Active', 'registration', NOW(), NOW())
-      ON CONFLICT (tenant_id, identity_key) DO UPDATE SET
-        name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE crm_clients.name END,
-        email = CASE WHEN EXCLUDED.email <> '' THEN EXCLUDED.email ELSE crm_clients.email END,
-        city = CASE WHEN EXCLUDED.city <> '' THEN EXCLUDED.city ELSE crm_clients.city END,
-        last_registered_at = NOW(),
-        deleted_at = NULL,
-        updated_at = NOW()
-      RETURNING id
-    `, [TENANT_ID, identityKey, name, mobile, mobileNormalized, validMobile, email, city]);
-    await client.query(`
-      INSERT INTO crm_registrations (
-        tenant_id, external_id, client_id, workshop_id, workshop_batch_id,
-        registered_at, status, payment_mode, amount_paid, amount_due, is_legacy
-      ) VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, FALSE)
-      ON CONFLICT (tenant_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
-        client_id = EXCLUDED.client_id,
-        workshop_id = EXCLUDED.workshop_id,
-        workshop_batch_id = EXCLUDED.workshop_batch_id,
-        status = EXCLUDED.status,
-        payment_mode = EXCLUDED.payment_mode,
-        amount_paid = EXCLUDED.amount_paid,
-        amount_due = EXCLUDED.amount_due,
-        updated_at = NOW()
-    `, [
-      TENANT_ID,
-      externalId,
-      crmClient.rows[0].id,
-      workshop.rows[0].id,
-      batch.rows[0].id,
-      String(input.createdAt ?? new Date().toISOString()),
-      status,
-      String(input.paymentMode ?? "Full"),
-      Number(input.amountPaid ?? 0),
-      Number(input.amountDue ?? 0)
-    ]);
-    await client.query("COMMIT");
-    return true;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  const facilitator = await client.query<{ id: string }>(`
+    INSERT INTO crm_facilitators (tenant_id, name, normalized_name, is_legacy)
+    VALUES ($1, $2, $3, FALSE)
+    ON CONFLICT (tenant_id, normalized_name) DO UPDATE SET updated_at = NOW()
+    RETURNING id
+  `, [TENANT_ID, facilitatorName, facilitatorNormalized]);
+  const workshop = await client.query<{ id: string }>(`
+    INSERT INTO crm_workshop_masters (
+      tenant_id, name, normalized_name, default_facilitator_id,
+      workshop_type, product_group, payment_type, archived, is_legacy
+    ) VALUES ($1, $2, $3, $4, 'Workshop', 'Live', 'Known', FALSE, FALSE)
+    ON CONFLICT (tenant_id, normalized_name) DO UPDATE SET
+      archived = FALSE,
+      updated_at = NOW()
+    RETURNING id
+  `, [TENANT_ID, workshopName, workshopNormalized, facilitator.rows[0].id]);
+  const batch = await client.query<{ id: string }>(`
+    INSERT INTO crm_workshop_batches (
+      tenant_id, workshop_id, facilitator_id, source_workshop_name,
+      normalized_source_name, batch_label, archived, is_legacy
+    ) VALUES ($1, $2, $3, $4, $5, $6, FALSE, FALSE)
+    ON CONFLICT (tenant_id, normalized_source_name) DO UPDATE SET
+      facilitator_id = EXCLUDED.facilitator_id,
+      archived = FALSE,
+      updated_at = NOW()
+    RETURNING id
+  `, [TENANT_ID, workshop.rows[0].id, facilitator.rows[0].id, `${workshopName} - ${batchName}`, batchNormalized, batchName]);
+  const crmClient = await client.query<{ id: string }>(`
+    INSERT INTO crm_clients (
+      tenant_id, identity_key, name, mobile, mobile_normalized, valid_mobile,
+      email, city, status, source, first_registered_at, last_registered_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Active', 'registration', NOW(), NOW())
+    ON CONFLICT (tenant_id, identity_key) DO UPDATE SET
+      name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE crm_clients.name END,
+      email = CASE WHEN EXCLUDED.email <> '' THEN EXCLUDED.email ELSE crm_clients.email END,
+      city = CASE WHEN EXCLUDED.city <> '' THEN EXCLUDED.city ELSE crm_clients.city END,
+      last_registered_at = NOW(),
+      deleted_at = NULL,
+      updated_at = NOW()
+    RETURNING id
+  `, [TENANT_ID, identityKey, name, mobile, mobileNormalized, validMobile, email, city]);
+  await client.query(`
+    INSERT INTO crm_registrations (
+      tenant_id, external_id, client_id, workshop_id, workshop_batch_id,
+      registered_at, status, payment_mode, amount_paid, amount_due, is_legacy
+    ) VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, FALSE)
+    ON CONFLICT (tenant_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
+      client_id = EXCLUDED.client_id,
+      workshop_id = EXCLUDED.workshop_id,
+      workshop_batch_id = EXCLUDED.workshop_batch_id,
+      status = EXCLUDED.status,
+      payment_mode = EXCLUDED.payment_mode,
+      amount_paid = EXCLUDED.amount_paid,
+      amount_due = EXCLUDED.amount_due,
+      updated_at = NOW()
+  `, [
+    TENANT_ID,
+    externalId,
+    crmClient.rows[0].id,
+    workshop.rows[0].id,
+    batch.rows[0].id,
+    String(input.createdAt ?? new Date().toISOString()),
+    status,
+    String(input.paymentMode ?? "Full"),
+    Number(input.amountPaid ?? 0),
+    Number(input.amountDue ?? 0)
+  ]);
 }
