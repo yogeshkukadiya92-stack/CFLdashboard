@@ -1,3 +1,4 @@
+import { preserveLeadOwners } from "./lead-owner-merge.ts";
 import { registrationPhoneKey } from "./phone-number.ts";
 import { reconcileSalesPeople } from "./sales-person-reconciliation.ts";
 import { Pool, type PoolClient, type QueryResult } from "pg";
@@ -554,28 +555,37 @@ export async function saveAppState(input: Partial<AppState>) {
   const updateSql = `UPDATE app_state SET ${fields.map((key,index) => `${columns[key]}=$${index+1}::jsonb`).join(",")}, updated_at=NOW() WHERE id=1`;
   const updateValues = fields.map(key => JSON.stringify(input[key]));
   const selectedLeads = Array.isArray(input.leads) ? input.leads as import("./types").Lead[] : [];
-  if (selectedLeads.some(lead => lead.attendanceSessionId)) {
-    await ensureRegistrationRecordsTable();
+  if (selectedLeads.length) {
+    const attendance = selectedLeads.some(lead => lead.attendanceSessionId);
+    if (attendance) await ensureRegistrationRecordsTable();
     const transaction = await client.connect();
     try {
       await transaction.query("BEGIN");
-      const row = await transaction.query("SELECT attendance_sessions, attendance_entries, sales_people, leads FROM app_state WHERE id=1 FOR UPDATE");
+      const row = await transaction.query(attendance
+        ? "SELECT attendance_sessions, attendance_entries, sales_people, leads FROM app_state WHERE id=1 FOR UPDATE"
+        : "SELECT leads FROM app_state WHERE id=1 FOR UPDATE");
       const current = row.rows[0];
       if (!current) throw new Error("Database state unavailable.");
-      const registrations = await transaction.query<{ payload: import("./types").RegistrationEntry }>("SELECT payload FROM cfl_registration_records ORDER BY external_id FOR UPDATE");
-      const { registerAttendanceLead } = await import("./callflow-attendance");
-      const state = { leads: selectedLeads, attendanceSessions: current.attendance_sessions, attendanceEntries: current.attendance_entries, salesPeople: current.sales_people, registrations: registrations.rows.map(row => row.payload) };
-      const existingIds = new Set(state.registrations.map(reg => reg.id));
-      for (const lead of selectedLeads) {
-        if (!lead.attendanceSessionId) continue;
-        const previous = (current.leads as import("./types").Lead[]).find(item => item.id === lead.id);
-        if (previous?.attendanceSessionId === lead.attendanceSessionId) continue;
-        const session = state.attendanceSessions.find((session: import("./types").AttendanceSession) => session.id === lead.attendanceSessionId && session.published);
-        if (!session) throw new Error("Selected workshop session is unavailable.");
-        registerAttendanceLead(state, lead, session, new Date().toISOString(), `registration-${crypto.randomUUID()}`);
+      const merged = preserveLeadOwners(current.leads, selectedLeads);
+      updateValues[fields.indexOf("leads")] = JSON.stringify(merged);
+      if (!attendance) {
+        await transaction.query(updateSql, updateValues);
+      } else {
+        const registrations = await transaction.query<{ payload: import("./types").RegistrationEntry }>("SELECT payload FROM cfl_registration_records ORDER BY external_id FOR UPDATE");
+        const { registerAttendanceLead } = await import("./callflow-attendance");
+        const state = { leads: merged, attendanceSessions: current.attendance_sessions, attendanceEntries: current.attendance_entries, salesPeople: current.sales_people, registrations: registrations.rows.map(row => row.payload) };
+        const existingIds = new Set(state.registrations.map(reg => reg.id));
+        for (const lead of merged) {
+          if (!lead.attendanceSessionId) continue;
+          const previous = (current.leads as import("./types").Lead[]).find(item => item.id === lead.id);
+          if (previous?.attendanceSessionId === lead.attendanceSessionId) continue;
+          const session = state.attendanceSessions.find((session: import("./types").AttendanceSession) => session.id === lead.attendanceSessionId && session.published);
+          if (!session) throw new Error("Selected workshop session is unavailable.");
+          registerAttendanceLead(state, lead, session, new Date().toISOString(), `registration-${crypto.randomUUID()}`);
+        }
+        await transaction.query(updateSql, updateValues);
+        for (const registration of state.registrations) if (!existingIds.has(registration.id)) await upsertRegistrationRecord(transaction, registration as unknown as Record<string, unknown>);
       }
-      await transaction.query(updateSql, updateValues);
-      for (const registration of state.registrations) if (!existingIds.has(registration.id)) await upsertRegistrationRecord(transaction, registration as unknown as Record<string, unknown>);
       await transaction.query("COMMIT");
     } catch (error) { await transaction.query("ROLLBACK").catch(() => undefined); throw error; }
     finally { transaction.release(); }

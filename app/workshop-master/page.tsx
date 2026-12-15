@@ -900,7 +900,12 @@ export default function WorkshopMasterPage() {
     }
     void refresh();
     const timer = window.setInterval(refresh, 30000);
-    return () => { controller.abort(); window.clearInterval(timer); };
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [showParticipants, selectedWorkshopId, crmRefresh]);
 
   async function recoverWorkshopCrm() {
