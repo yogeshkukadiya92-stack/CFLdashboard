@@ -10,7 +10,11 @@ import type { Lead, SalesTeamUser } from "@/lib/types";
 export async function GET(request: NextRequest) {
   const identity = await readCallFlowBearer(request);
   if (!identity) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (identity.sessionId) return NextResponse.json(await centralChanges(identity, request.nextUrl.searchParams.get("cursor")));
+  const updatePolicy = { key: "android_update_policy", value: JSON.stringify({ minimumVersionCode: 46 }), updatedAt: 1797338885000 };
+  if (identity.sessionId) {
+    const changes = await centralChanges(identity, request.nextUrl.searchParams.get("cursor"));
+    return NextResponse.json({ ...changes, appConfiguration: [...changes.appConfiguration, updatePolicy] });
+  }
   const state = await getAppState();
   if (!state) return NextResponse.json({ error: "CRM database is unavailable." }, { status: 503 });
   const user = (state.salesTeamUsers as SalesTeamUser[]).find((item) => item.id === identity.userId && item.active);
@@ -29,6 +33,7 @@ export async function GET(request: NextRequest) {
     { key: "team_announcements", value: JSON.stringify(content.announcements || []), updatedAt: contentUpdatedAt },
     { key: "call_scripts", value: JSON.stringify(content.scripts || []), updatedAt: contentUpdatedAt },
   ] : [];
+  appConfiguration.push(updatePolicy);
   const followUps = assignedLeads.flatMap((lead) => (lead.followUps || []).map((item) => ({
     id: item.id, leadId: lead.id, scheduledAt: Date.parse(item.dueAt) || now, note: item.note || null,
     priority: 1, assignedTo: identity.userId, type: item.type.toUpperCase(), status: item.completed ? "COMPLETED" : "PENDING",
