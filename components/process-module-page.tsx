@@ -1,5 +1,6 @@
 "use client";
 
+import { ownerValues, sheetOwnerResolver, type SheetPerson } from "@/lib/sheet-owner";
 import { readWorkshopRows, workshopMobile } from "@/lib/workshop-import";
 import { WorkshopTagFilter, useWorkshopTagFilter } from "@/components/workshop-tag-filter";
 import { AdminPlatformShell } from "@/components/admin-platform-shell";
@@ -1474,6 +1475,8 @@ function ImportWorkshopDataWorkflow() {
     const row = targetWorkshop
       ? ["Sample Client", "+91 00000 00000", "sample@example.com", "Surat", targetWorkshop.batch || "Main Batch", "SUCCESS", "0"]
       : ["Sample Workshop", "Sample Client", "+91 00000 00000", "sample@example.com", "Surat", "Sample Batch", "SUCCESS", "0"];
+    headers.push("Sales Person");
+    row.push("");
     const csv = [headers, row].map((items) => items.map((item) => `"${item.replaceAll('"', '""')}"`).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -1534,6 +1537,13 @@ function ImportWorkshopDataWorkflow() {
 
       // Keep row IDs stable if the selected file is retried after a partial upload.
       importId.current ||= crypto.randomUUID();
+      const hasOwners = rows.some(row => ownerValues(row).length > 0);
+      const directory = hasOwners ? (await hydrateLiveState())?.salesPeople : [];
+      if (!Array.isArray(directory)) {
+        setError("Could not load salespeople. Retry the upload.");
+        return;
+      }
+      const resolveOwner = sheetOwnerResolver(directory as SheetPerson[]);
       const rowErrors: string[] = [];
       const payloads = rows.map((row, rowIndex) => {
         const value = (aliases: string[]) => {
@@ -1552,6 +1562,7 @@ function ImportWorkshopDataWorkflow() {
           rowErrors.push(`Row ${Number(row.__rowNum__ ?? rowIndex + 1) + 1}: ${problems.join(", ")}.`);
           return null;
         }
+        const owner = resolveOwner(row, mobileDigits, rowIndex + 1);
         const paymentStatus = value(["paymentstatus", "status"]).toLowerCase();
         const amount = Math.max(0, Number(value(["amount", "paidamount"])) || 0);
         const paid = isLeadExport
@@ -1569,6 +1580,7 @@ function ImportWorkshopDataWorkflow() {
           fullName,
           id: `bulk-${targetWorkshop?.id || workshopKey}-${mobileDigits}-${importId.current}-${rowIndex + 2}`,
           mobile: mobileDigits,
+          importSalesPersonId: owner?.id,
           paymentMode: "Full",
           source: "manual",
           status: paid ? "Paid" : "Due",
@@ -1619,8 +1631,8 @@ function ImportWorkshopDataWorkflow() {
       importId.current = "";
       setFile(null);
       setFileName("");
-    } catch {
-      setError(failureMessage);
+    } catch (error) {
+      setError(error instanceof Error && error.message.startsWith("Row ") ? error.message : failureMessage);
     } finally {
       setUploading(false);
       setProgress("");
@@ -1661,6 +1673,7 @@ function ImportWorkshopDataWorkflow() {
           </a>
         ) : null}
 
+        <p className="mt-4 text-sm text-slate-600"><strong>Sales Person</strong> is optional. Enter a name, ID or mobile to assign or transfer the lead. Leave blank to keep the current owner or use workshop rules for new leads.</p>
         <div className="mt-8 rounded-3xl border border-dashed border-slate-300 bg-slate-50 p-6">
           <label className="block">
             <span className="mb-3 block text-sm font-black text-slate-700">Choose File</span>

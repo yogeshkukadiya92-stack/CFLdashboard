@@ -11,6 +11,8 @@ import { ConfirmDialog } from "@/components/dashboard/confirm-dialog";
 import { createLeadActivity, createLeadId, nextPendingFollowUp, normalizeLead, normalizeLeadMobile } from "@/lib/lead-utils";
 import { fetchLeadActionData, fetchLeadManagementState, saveLiveState, writeLiveStateToLocalStorage } from "@/lib/live-state";
 import type { AttendanceSession, Lead, LeadFollowUp, LeadPriority, LeadStage } from "@/lib/types";
+import { sheetOwnerResolver } from "@/lib/sheet-owner";
+import { readWorkshopRows } from "@/lib/workshop-import";
 import { resolveSmartLeadAssignment, type WorkshopLeadAssignmentRule } from "@/lib/workshop-lead-assignment";
 import { findSalesPersonByCode, salesPersonCodeFromId } from "@/lib/sales-person-code";
 import {
@@ -38,7 +40,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
-type SalesPerson = { id: string; acceptingLeads?: boolean; isActive: boolean; name: string; salesPersonCode?: string };
+type SalesPerson = { id: string; mobile?: string; acceptingLeads?: boolean; isActive: boolean; name: string; salesPersonCode?: string };
 type Workshop = { id: string; name: string; transferLeadToCrm?: boolean; assignedSalesPersonIds?: string[]; assignedSalesPersonId?: string; leadAssignmentRules?: WorkshopLeadAssignmentRule[] };
 type ClientRecord = {
   city: string;
@@ -418,8 +420,8 @@ export default function LeadsPage() {
 
   function downloadImportSample() {
     const csv = [
-      ["Name", "Mobile", "Email", "City", "Country", "Source", "Workshop", "Stage", "Priority", "Salesperson ID", "Assigned To"],
-      ["Sample Lead", "9876543210", "sample@example.com", "Surat", "India", "Referral", "Healthy Forever", "New", "Warm", "SP-12345678", ""]
+      ["Name", "Mobile", "Email", "City", "Country", "Source", "Workshop", "Stage", "Priority", "Sales Person"],
+      ["Sample Lead", "9876543210", "sample@example.com", "Surat", "India", "Referral", "Healthy Forever", "New", "Warm", ""]
     ].map((row) => row.map((value) => `"${value.replace(/"/g, '""')}"`).join(",")).join("\n");
     download(csv, "lead-import-sample.csv");
     setMessage("Lead import sample downloaded.");
@@ -429,26 +431,28 @@ export default function LeadsPage() {
     const byMobile = new Map(leads.map((lead) => [normalizeLeadMobile(lead.mobile), lead]));
     let processed = 0;
     let invalid = 0;
-    rows.slice(0, 10_000).forEach((row) => {
-      const mobile = normalizeLeadMobile(pickImportValue(row, ["mobile", "phone", "contact", "mobile no"]));
-      const name = pickImportValue(row, ["name", "full name", "lead name"]);
-      const salespersonCode = pickImportValue(row, ["salesperson id", "sales person id", "salesperson code", "owner id"]);
-      const decision = workshop?.transferLeadToCrm ? resolveSmartLeadAssignment({
+    const resolveOwner = sheetOwnerResolver(salesPeople);
+    rows.slice(0, 10_000).forEach((row, index) => {
+      const mobile = normalizeLeadMobile(pickImportValue(row, ["mobile", "phone", "contact", "mobile no", "phone number"]));
+      const name = pickImportValue(row, ["name", "full name", "lead name", "client name"]);
+      if (mobile.length !== 10 || !name) { invalid += 1; return; }
+      const explicit = resolveOwner(row, mobile, index + 1);
+      const decision = !explicit && workshop?.transferLeadToCrm ? resolveSmartLeadAssignment({
         id: mobile, city: pickImportValue(row, ["city"]), state: pickImportValue(row, ["state"]),
         pincode: pickImportValue(row, ["pincode", "pin code", "postal code"]),
         workshopId: workshop.id, workshopTitle: workshop.name, source: importSource,
         createdAt: new Date().toISOString()
       }, workshop.leadAssignmentRules, salesPeople, Array.from(byMobile.values()), workshop.assignedSalesPersonIds?.length ? workshop.assignedSalesPersonIds : workshop.assignedSalesPersonId, "unassigned") : undefined;
-      const codeOwner = decision ? salesPeople.find((person) => person.id === decision.salesPersonId) : findSalesPersonByCode(salesPeople, salespersonCode);
-      const importedOwner = decision ? codeOwner?.name || "" : codeOwner?.name || pickImportValue(row, ["assigned to", "owner", "sales person"]);
-      if (mobile.length !== 10 || !name) { invalid += 1; return; }
+      const codeOwner = explicit ?? (decision ? salesPeople.find(person => person.id === decision.salesPersonId) : undefined);
+      const importedOwner = codeOwner?.name || "";
       const existing = byMobile.get(mobile);
       if (existing) {
+        const transfer = explicit && existing.assignedSalesPersonId !== explicit.id;
+        const assign = explicit || (!existing.assignedTo && !existing.assignedSalesPersonId && codeOwner);
         byMobile.set(mobile, normalizeLead({
           ...existing,
-          assignedSalesPersonCode: existing.assignedTo ? existing.assignedSalesPersonCode : codeOwner?.salesPersonCode || (codeOwner ? salesPersonCodeFromId(codeOwner.id) : undefined),
-          assignedSalesPersonId: existing.assignedTo ? existing.assignedSalesPersonId : codeOwner?.id,
-          assignedTo: existing.assignedTo || importedOwner,
+          ...(assign ? assignmentPatch(assign.id) : {}),
+          ...(transfer ? { activities: [createLeadActivity("assignment", `Assigned to ${explicit.name} from spreadsheet.`), ...(existing.activities ?? [])] } : {}),
           city: existing.city || pickImportValue(row, ["city"]), email: existing.email || pickImportValue(row, ["email", "email id"]),
           interest: workshop?.name || existing.interest || pickImportValue(row, ["interest", "workshop"]),
           sourceDetails: [...new Set([importSource, ...(existing.sourceDetails ?? [])])], updatedAt: new Date().toISOString()
@@ -480,9 +484,7 @@ export default function LeadsPage() {
     setImportError("");
     try {
       const XLSX = await import("xlsx");
-      const workbook = XLSX.read(await importFile.arrayBuffer(), { type: "array" });
-      const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" }).slice(0, 10_000);
+      const rows = readWorkshopRows(XLSX, new Uint8Array(await importFile.arrayBuffer()), importFile.name);
       await processImportRows(rows, "Spreadsheet Import", workshop);
       setImportOpen(false);
       setImportFile(null);
@@ -593,7 +595,7 @@ export default function LeadsPage() {
           <div className="flex items-center justify-between"><h2 id="import-leads-title" className="text-xl font-black">Import leads</h2><button aria-label="Close import" type="button" disabled={importBusy} onClick={() => setImportOpen(false)}><X className="size-5" /></button></div>
           <WorkshopTagFilter {...workshopTagFilter} /><label className="block text-sm font-bold">Select workshop *<select autoFocus required disabled={importBusy} className={`${inputClass} mt-2`} value={importWorkshopId} onChange={(event) => setImportWorkshopId(event.target.value)}><option value="">Select workshop</option>{workshopTagFilter.filtered.map((workshop) => <option key={workshop.id} value={workshop.id}>{workshop.name}</option>)}</select></label>
           {!workshops.length ? <p className="text-sm text-amber-700">No workshops available. Add a workshop before importing leads.</p> : null}
-          <p className="text-sm text-slate-500">All imported leads will use this workshop, including matching mobile numbers already in the CRM. This replaces any workshop entered in the file. When CRM transfer is enabled, workshop assignment rules select the salesperson for new or unassigned leads. Existing owners are retained.</p>
+          <p className="text-sm text-slate-500">All imported leads will use this workshop, including matching mobile numbers already in the CRM. This replaces any workshop entered in the file. Enter a name, ID or mobile in Sales Person to assign or transfer a lead. Leave blank to keep existing owners and apply workshop rules to new leads.</p>
           <label className="block text-sm font-bold">CSV or Excel file *<input required disabled={importBusy} accept=".csv,.xlsx,.xls" type="file" className={`${inputClass} mt-2`} onChange={(event) => setImportFile(event.target.files?.[0] ?? null)} /></label>
           {importError ? <p role="alert" className="text-sm font-semibold text-red-600">{importError}</p> : null}
           <div className="flex justify-end gap-3"><button type="button" disabled={importBusy} onClick={() => setImportOpen(false)}>Cancel</button><button type="submit" disabled={importBusy || !importFile || !importWorkshopId} className="rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white disabled:opacity-50">{importBusy ? "Importing…" : "Import leads"}</button></div>
@@ -653,10 +655,10 @@ function CreateLeadModal({ attendanceSessions, leads, onClose, onSave, salesPeop
 
 function PasteImportModal({ onClose, onImport, rows, setText, summary, text }: { onClose: () => void; onImport: () => void; rows: Record<string, unknown>[]; setText: (value: string) => void; summary: { duplicates: number; invalid: number; valid: number }; text: string }) {
   return <div aria-modal="true" className="fixed inset-0 z-50 grid place-items-end bg-slate-950/50 backdrop-blur-sm sm:place-items-center sm:p-4" role="dialog"><section className="max-h-[92vh] w-full overflow-y-auto bg-white p-5 shadow-2xl sm:max-w-4xl sm:rounded-2xl"><div className="flex items-start justify-between gap-4"><div><h2 className="text-2xl font-black">Paste Excel or Google Sheets data</h2><p className="mt-1 text-sm font-semibold text-slate-500">Copy rows with a header line. Required columns: Name and Mobile. Duplicate mobile numbers will be merged.</p></div><button aria-label="Close paste import" className="grid size-10 place-items-center rounded-lg border border-slate-200" onClick={onClose} type="button"><X className="size-4" /></button></div>
-    <div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs font-bold text-slate-600">Recommended headers: Name · Mobile · Email · City · Source · Workshop · Stage · Priority · Salesperson ID</div>
+    <div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs font-bold text-slate-600">Recommended headers: Name · Mobile · Email · City · Source · Workshop · Stage · Priority · Sales Person (name, ID or mobile)</div>
     <textarea autoFocus className={`${inputClass} mt-4 min-h-48 resize-y font-mono text-xs`} onChange={(event) => setText(event.target.value)} placeholder={"Name\tMobile\tEmail\tCity\nRahul Patel\t9876543210\trahul@example.com\tSurat"} value={text} />
     <div className="mt-4 grid gap-3 sm:grid-cols-4"><Metric icon={UsersRound} label="Rows" value={rows.length} /><Metric icon={Check} label="Valid" tone="emerald" value={summary.valid} /><Metric icon={UsersRound} label="Duplicates" tone="amber" value={summary.duplicates} /><Metric icon={Ban} label="Invalid" tone="rose" value={summary.invalid} /></div>
-    {rows.length ? <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200"><table className="w-full min-w-[680px] text-left text-xs"><thead className="bg-slate-50 uppercase text-slate-500"><tr>{["Name", "Mobile", "Email", "City", "Status"].map((value) => <th className="px-3 py-2" key={value}>{value}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{rows.slice(0, 10).map((row, index) => { const mobile = normalizeLeadMobile(pickImportValue(row, ["mobile", "phone", "contact", "mobile no"])); const name = pickImportValue(row, ["name", "full name", "lead name"]); const valid = mobile.length === 10 && Boolean(name); return <tr key={index}><td className="px-3 py-2 font-bold">{name || "Missing"}</td><td className="px-3 py-2">{mobile || "Missing"}</td><td className="px-3 py-2">{pickImportValue(row, ["email", "email id"]) || "—"}</td><td className="px-3 py-2">{pickImportValue(row, ["city"]) || "—"}</td><td className={`px-3 py-2 font-black ${valid ? "text-emerald-600" : "text-rose-600"}`}>{valid ? "Ready" : "Invalid"}</td></tr>; })}</tbody></table>{rows.length > 10 ? <p className="border-t border-slate-200 px-3 py-2 text-xs font-bold text-slate-500">Previewing first 10 of {rows.length} rows.</p> : null}</div> : null}
+    {rows.length ? <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200"><table className="w-full min-w-[680px] text-left text-xs"><thead className="bg-slate-50 uppercase text-slate-500"><tr>{["Name", "Mobile", "Email", "City", "Status"].map((value) => <th className="px-3 py-2" key={value}>{value}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{rows.slice(0, 10).map((row, index) => { const mobile = normalizeLeadMobile(pickImportValue(row, ["mobile", "phone", "contact", "mobile no", "phone number"])); const name = pickImportValue(row, ["name", "full name", "lead name", "client name"]); const valid = mobile.length === 10 && Boolean(name); return <tr key={index}><td className="px-3 py-2 font-bold">{name || "Missing"}</td><td className="px-3 py-2">{mobile || "Missing"}</td><td className="px-3 py-2">{pickImportValue(row, ["email", "email id"]) || "—"}</td><td className="px-3 py-2">{pickImportValue(row, ["city"]) || "—"}</td><td className={`px-3 py-2 font-black ${valid ? "text-emerald-600" : "text-rose-600"}`}>{valid ? "Ready" : "Invalid"}</td></tr>; })}</tbody></table>{rows.length > 10 ? <p className="border-t border-slate-200 px-3 py-2 text-xs font-bold text-slate-500">Previewing first 10 of {rows.length} rows.</p> : null}</div> : null}
     <div className="mt-5 flex justify-end gap-2"><button className="rounded-lg border border-slate-200 px-5 py-3 text-sm font-black" onClick={onClose} type="button">Cancel</button><button className="rounded-lg bg-emerald-600 px-5 py-3 text-sm font-black text-white disabled:opacity-50" disabled={!summary.valid} onClick={onImport} type="button">Import {summary.valid} valid rows</button></div>
   </section></div>;
 }
@@ -682,6 +684,6 @@ function normalizeStage(value: string): LeadStage { const normalized = value.toL
 function startOfDay(value: string) { return new Date(`${value}T00:00:00`).getTime(); }
 function endOfDay(value: string) { return new Date(`${value}T23:59:59.999`).getTime(); }
 function leadDateValue(lead: Lead, type: LeadDateType) { const raw = type === "created" ? lead.createdAt : type === "updated" ? lead.updatedAt : type === "lastActivity" ? lead.lastActivityAt : nextPendingFollowUp(lead.followUps ?? [])?.dueAt; const value = raw ? new Date(raw).getTime() : Number.NaN; return Number.isFinite(value) ? value : null; }
-function parsePastedRows(value: string): Record<string, unknown>[] { const lines = value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean); if (lines.length < 2) return []; const delimiter = lines[0].includes("\t") ? "\t" : ","; const headers = splitImportLine(lines[0], delimiter); return lines.slice(1, 10_001).map((line) => { const cells = splitImportLine(line, delimiter); return Object.fromEntries(headers.map((header, index) => [header, cells[index] ?? ""])); }); }
+function parsePastedRows(value: string): Record<string, unknown>[] { const lines = value.split(/\r?\n/).filter(line => line.trim()); if (lines.length < 2) return []; const delimiter = lines[0].includes("\t") ? "\t" : ","; const headers = splitImportLine(lines[0], delimiter); return lines.slice(1, 10_001).map((line) => { const cells = splitImportLine(line, delimiter); return Object.fromEntries(headers.map((header, index) => [header, cells[index] ?? ""])); }); }
 function splitImportLine(line: string, delimiter: string) { if (delimiter === "\t") return line.split("\t").map((value) => value.trim()); const cells: string[] = []; let current = "", quoted = false; for (let index = 0; index < line.length; index += 1) { const char = line[index]; if (char === '"' && line[index + 1] === '"' && quoted) { current += '"'; index += 1; } else if (char === '"') quoted = !quoted; else if (char === "," && !quoted) { cells.push(current.trim()); current = ""; } else current += char; } cells.push(current.trim()); return cells; }
-function summarizeImportRows(rows: Record<string, unknown>[], leads: Lead[]) { const existing = new Set(leads.map((lead) => normalizeLeadMobile(lead.mobile))); const seen = new Set<string>(); let valid = 0, invalid = 0, duplicates = 0; rows.forEach((row) => { const mobile = normalizeLeadMobile(pickImportValue(row, ["mobile", "phone", "contact", "mobile no"])); const name = pickImportValue(row, ["name", "full name", "lead name"]); if (mobile.length !== 10 || !name) { invalid += 1; return; } valid += 1; if (existing.has(mobile) || seen.has(mobile)) duplicates += 1; seen.add(mobile); }); return { duplicates, invalid, valid }; }
+function summarizeImportRows(rows: Record<string, unknown>[], leads: Lead[]) { const existing = new Set(leads.map((lead) => normalizeLeadMobile(lead.mobile))); const seen = new Set<string>(); let valid = 0, invalid = 0, duplicates = 0; rows.forEach((row) => { const mobile = normalizeLeadMobile(pickImportValue(row, ["mobile", "phone", "contact", "mobile no", "phone number"])); const name = pickImportValue(row, ["name", "full name", "lead name", "client name"]); if (mobile.length !== 10 || !name) { invalid += 1; return; } valid += 1; if (existing.has(mobile) || seen.has(mobile)) duplicates += 1; seen.add(mobile); }); return { duplicates, invalid, valid }; }

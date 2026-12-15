@@ -1,3 +1,8 @@
+import { assignRegistrationLeads } from "@/lib/registration-sales-assignment";
+import { normalizeLeadMobile } from "@/lib/lead-utils";
+import { reconcileSalesPeople } from "@/lib/sales-person-reconciliation";
+import type { SheetPerson } from "@/lib/sheet-owner";
+import type { Lead, RegistrationEntry } from "@/lib/types";
 import type { PoolClient } from "pg";
 import { ensurePersistenceTable, ensureRegistrationRecordsTable, getAppState, getDbPool, saveAppState, upsertRegistrationRecord } from "@/lib/db";
 
@@ -1318,6 +1323,8 @@ export async function upsertLiveRegistration(input: Record<string, unknown>) {
   return writeLiveRegistrations([input], false);
 }
 
+export class SheetAssignmentError extends Error {}
+
 export async function importLiveRegistrations(rows: Record<string, unknown>[]) {
   return writeLiveRegistrations(rows, true);
 }
@@ -1331,11 +1338,36 @@ async function writeLiveRegistrations(rows: Record<string, unknown>[], persistWo
   const client = await requirePool().connect();
   try {
     await client.query("BEGIN");
+    // Match the lock order used by registration recovery. Only newly inserted
+    // records may transfer a lead, so retrying a batch cannot undo a later edit.
+    const state = persistWorkshopRecords && rows.some(row => row.importSalesPersonId)
+      ? (await client.query("SELECT leads, sales_people, sales_team_users FROM app_state WHERE id=1 FOR UPDATE")).rows[0]
+      : null;
+    const people = state ? reconcileSalesPeople(state.sales_people, state.sales_team_users) as SheetPerson[] : [];
+    let leads: Lead[] = state?.leads ?? [];
+    let changed = false;
     for (const row of rows) {
       // A retry can include committed rows if the first response was lost.
       if (persistWorkshopRecords && !(await upsertRegistrationRecord(client, row, true))) continue;
+      if (persistWorkshopRecords && row.importSalesPersonId) {
+        const person = people.find(item => item.id === row.importSalesPersonId && item.isActive !== false);
+        if (!person) throw new SheetAssignmentError("Sales Person unavailable. Refresh and check the spreadsheet.");
+        try {
+          leads = assignRegistrationLeads(leads, [row as unknown as RegistrationEntry], person).leads;
+        } catch {
+          throw new SheetAssignmentError("Check the client mobile, duplicate CRM records and Sales Person before retrying.");
+        }
+        const mobile = normalizeLeadMobile(String(row.mobile));
+        const lead = leads.find(item => normalizeLeadMobile(item.mobile) === mobile);
+        await client.query("UPDATE cfl_registration_records SET payload=payload || $2::jsonb,updated_at=NOW() WHERE external_id=$1",
+          [row.id, JSON.stringify({ crmAssignmentStatus: "assigned", crmAssignmentReason: "Assigned from spreadsheet.",
+            crmAssignmentCheckedAt: new Date().toISOString(), crmLeadId: lead?.id,
+            crmSalesPersonId: person.id, crmSalesPersonName: person.name })]);
+        changed = true;
+      }
       await upsertCrmRegistration(client, row);
     }
+    if (changed) await client.query("UPDATE app_state SET leads=$1::jsonb,updated_at=NOW() WHERE id=1", [JSON.stringify(leads)]);
     await client.query("COMMIT");
     return true;
   } catch (error) {

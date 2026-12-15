@@ -114,3 +114,24 @@ test("resuming a third owner rotates new leads without catching up old workloads
     }
   }
 });
+
+test("51 unique manual imports split 17 each despite existing owners, duplicate phones and retries", () => {
+  const team = ["Diksha", "Prakash", "Nitish"].map(name => ({ id: name, name }));
+  const config = { assignedSalesPersonIds: team.map(person => person.id) };
+  const workshopTitle = "Business Growth Blueprint";
+  let leads = Array.from({ length: 51 }, (_, i) => normalizeLead({
+    id: "old-" + i, mobile: String(9700000000 + i), assignedTo: "Nitish",
+    assignedSalesPersonId: "Nitish", interest: workshopTitle, source: "Manual"
+  }));
+  for (let i = 0; i < 51; i++) {
+    const entry = { ...registration(String(9800000000 + i)), id: "bulk-" + i, source: "manual" as const, workshopTitle };
+    const result = ensureRegistrationCrmAssignment(leads, entry, team, config);
+    leads = ensureRegistrationCrmAssignment(result.leads, { ...entry, ...result.receipt }, team, config).leads;
+    const repeat = ensureRegistrationCrmAssignment(leads, { ...entry, mobile: String(9700000000 + i) }, team, config);
+    assert.equal(repeat.receipt.crmSalesPersonName, "Nitish");
+    leads = repeat.leads;
+  }
+  assert.equal(leads.length, 102);
+  const fresh = leads.filter(lead => lead.mobile.includes("98000000"));
+  assert.deepEqual(team.map(person => fresh.filter(lead => lead.assignedTo === person.name).length), [17, 17, 17]);
+});
