@@ -53,6 +53,16 @@ export async function proxy(request: NextRequest) {
   const signedIn = await verifyAuthToken(request.cookies.get(AUTH_COOKIE_NAME)?.value);
   const salesSession = await readSalesSession(request.cookies.get(SALES_SESSION_COOKIE)?.value);
 
+  // Installed apps launch the shared manifest's root URL. A Tag login has its
+  // own HTTP-only session: send it to the Tag portal, which validates that
+  // session against the database before returning any workspace data.
+  if (!signedIn && !salesSession && request.cookies.get("cfl_tag_session")?.value &&
+    (pathname === "/" || (pathname === "/login" && (!request.nextUrl.searchParams.get("next") || request.nextUrl.searchParams.get("next") === "/")))) {
+    const response = NextResponse.redirect(new URL("/tag-login", request.url));
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  }
+
   if (pathname === "/login" && request.nextUrl.searchParams.get("next") === "/sales-login") {
     return NextResponse.redirect(new URL("/sales-login", request.url));
   }
