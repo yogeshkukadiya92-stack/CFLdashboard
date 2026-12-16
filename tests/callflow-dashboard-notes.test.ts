@@ -28,7 +28,7 @@ test("55 restored notes reach tag report and timeline without duplicates or priv
   const lead = { id: "allowed", name: "Participant", interest: "Visible", assignedTo: "Akshata Sonwane", activities: [notes[0].activity] } as Lead;
   assert.equal(withDashboardNotes([lead], notes)[0].activities?.length, 55);
   assert.equal(lead.activities?.length, 1);
-  const state = { workshops: [{ id: "visible", name: "Visible", tag: "LP" }], leads: [lead], registrations: [], attendanceSessions: [], attendanceEntries: [] } as unknown as Parameters<typeof tagView>[0];
+  const state = { salesPeople: [{ id: "akshata", name: "Akshata Sonwane", tag: "LP" }], workshops: [{ id: "visible", name: "Visible", tag: "LP" }], leads: [lead], registrations: [], attendanceSessions: [], attendanceEntries: [] } as unknown as Parameters<typeof tagView>[0];
   const view = tagView(state, "LP", undefined, { notes });
   assert.equal(view.tables["Call notes"].length, 55);
   assert.equal(view.tables["Salesperson report"][0]["Notes added"], 55);

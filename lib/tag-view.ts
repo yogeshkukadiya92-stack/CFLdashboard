@@ -136,7 +136,9 @@ export function tagView(state: State, tag: string, workshopId?: string, options?
     })),
   ];
   const callNotes = tagCallNotes(leads, [...(state.integrations?.callflow?.callRecords ?? []), ...(options?.calls ?? [])]);
-  const owners = new Set([...(workshopId ? [] : people.map((p) => p.name).filter((n): n is string => !!n)), ...assignments.map((r) => r.Owner), ...callNotes.map((r) => r.Owner)]);
+  // The team roster comes from explicit profile tags, never incidental lead ownership.
+  const owners = new Set((!workshopId || allowed.length ? people : []).map((p) => p.name).filter((n): n is string => !!n));
+  if (assignments.some((r) => r.Owner === "Unassigned")) owners.add("Unassigned");
   return {
     leadIds: leads.map((l) => l.id),
     monitoring: buildTagMonitoring({ leads, registrations, workshopNames: names, calls: [...(state.integrations?.callflow?.callRecords ?? []), ...(options?.calls ?? [])], now: options?.now }),

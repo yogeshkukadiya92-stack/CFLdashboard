@@ -6,6 +6,7 @@ import { ConfirmDialog } from "@/components/dashboard/confirm-dialog";
 import { Check, Edit3, Eye, RefreshCw, Save, Trash2, UserPlus } from "lucide-react";
 import { hydrateLiveState, readLocalArray } from "@/lib/live-state";
 import { generateId } from "@/lib/utils";
+import { extractWorkshopTags, normalizeWorkshopTag } from "@/lib/workshop-tags";
 import { salesPersonCodeFromId } from "@/lib/sales-person-code";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 
@@ -16,6 +17,8 @@ type CommissionRow = {
   directPercent: string;
 };
 type SalesPersonRecord = {
+  tag?: string;
+  tags?: string[];
   acceptingLeads?: boolean;
   assignmentPausedAt?: string;
   assignmentAvailabilityUpdatedAt?: string;
@@ -58,6 +61,8 @@ export default function SalesPersonPage() {
   const [password, setPassword] = useState("");
   const [email, setEmail] = useState("");
   const [group, setGroup] = useState("");
+  const [salesTags, setSalesTags] = useState("");
+  const tagOptions = Array.from(new Set([...workshopRecords.flatMap(extractWorkshopTags), ...records.flatMap(extractWorkshopTags)])).sort();
   const [canViewOther, setCanViewOther] = useState(true);
   const [isActive, setIsActive] = useState(true);
   const [acceptingLeads, setAcceptingLeads] = useState(true);
@@ -104,6 +109,7 @@ export default function SalesPersonPage() {
     setPassword("");
     setEmail("");
     setGroup("");
+    setSalesTags("");
     setCanViewOther(true);
     setIsActive(true);
     setAcceptingLeads(true);
@@ -171,6 +177,7 @@ export default function SalesPersonPage() {
     const personId = editingSalesId ?? generateId();
     const existingRecord = records.find((record) => record.id === editingSalesId);
     const payload: SalesPersonRecord = {
+      ...normalizeWorkshopTag(salesTags),
       acceptingLeads,
       assignmentPausedAt: acceptingLeads ? undefined : existingRecord?.assignmentPausedAt || new Date().toISOString(),
       assignmentAvailabilityUpdatedAt: (existingRecord?.acceptingLeads !== false) !== acceptingLeads
@@ -214,6 +221,7 @@ export default function SalesPersonPage() {
     setPassword("");
     setEmail(record.email);
     setGroup(record.group);
+    setSalesTags(extractWorkshopTags(record).join(", "));
     setCanViewOther(record.canViewOther);
     setIsActive(record.isActive);
     setAcceptingLeads(record.acceptingLeads !== false);
@@ -279,6 +287,11 @@ export default function SalesPersonPage() {
           </div>
 
           <div className="mt-5 grid gap-4 md:grid-cols-3">
+            <Field label="Dashboard tags">
+              <input className={inputClass} list="salesperson-dashboard-tags" onChange={(event) => setSalesTags(event.target.value)} placeholder="e.g. LP" value={salesTags} />
+              <datalist id="salesperson-dashboard-tags">{tagOptions.map((tag) => <option key={tag} value={tag} />)}</datalist>
+              <span className="mt-1 block text-xs text-slate-500">Use the same tag as the workshop (e.g. LP for Luv Patel). Separate multiple tags with commas. Only matching tag dashboards list this salesperson.</span>
+            </Field>
             <Field label="Sales Person Group *">
               <select className={inputClass} onChange={(event) => setGroup(event.target.value)} value={group}>
                 <option value="">Select Sales Person Group</option>
@@ -367,7 +380,7 @@ export default function SalesPersonPage() {
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="min-w-[820px] w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>{["Unique ID", "Name", "Mobile", "Email", "Group", "Status", "Commissions", "Action"].map((head) => <th className="px-4 py-3" key={head}>{head}</th>)}</tr>
+                  <tr>{["Unique ID", "Name", "Mobile", "Email", "Group", "Tags", "Status", "Commissions", "Action"].map((head) => <th className="px-4 py-3" key={head}>{head}</th>)}</tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {records.length ? records.map((record) => (
@@ -377,6 +390,7 @@ export default function SalesPersonPage() {
                       <td className="px-4 py-4">{record.mobile}</td>
                       <td className="px-4 py-4">{record.email}</td>
                       <td className="px-4 py-4">{record.group}</td>
+                      <td className="px-4 py-4">{extractWorkshopTags(record).join(", ") || "No tags"}</td>
                       <td className="px-4 py-4">
                         <div className="flex flex-col items-start gap-1.5">
                           <span className={`rounded-full px-3 py-1 text-xs font-black ${record.isActive ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-700"}`}>{record.isActive ? "Active" : "Inactive"}</span>
@@ -396,7 +410,7 @@ export default function SalesPersonPage() {
                       </td>
                     </tr>
                   )) : (
-                    <tr><td className="px-4 py-8 text-center text-slate-500" colSpan={8}>No salesperson records saved yet.</td></tr>
+                    <tr><td className="px-4 py-8 text-center text-slate-500" colSpan={9}>No salesperson records saved yet.</td></tr>
                   )}
                 </tbody>
               </table>

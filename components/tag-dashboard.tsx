@@ -43,6 +43,8 @@ export function TagDashboard({ view, busy, error, onRefresh, onLogout }: { view:
   const [queue, setQueue] = useState<Queue>("All priorities");
   const [owner, setOwner] = useState("");
   const [workshop, setWorkshop] = useState("");
+  const workshopStorageKey = `cfl:tag-dashboard:workshop:${JSON.stringify([view.sample ? "sample" : "live", view.tag, view.username])}`;
+  const [restoredWorkshopKey, setRestoredWorkshopKey] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [search, setSearch] = useState("");
@@ -57,8 +59,25 @@ export function TagDashboard({ view, busy, error, onRefresh, onLogout }: { view:
   const dialog = useRef<HTMLDialogElement>(null);
   const sample = view.sample;
   const workshops = view.tables.Workshops ?? [];
-  const owners = Array.from(new Set([...view.monitoring.leads.map((l) => l.owner), ...(view.tables["Salesperson report"] ?? []).map((r) => String(r.Owner))])).sort();
+  const owners = Array.from(new Set((view.tables["Salesperson report"] ?? []).map((r) => String(r.Owner)))).sort();
   const selected = view.monitoring.leads.find((l) => l.id === selectedId);
+  useEffect(() => {
+    if (owner && !(view.tables["Salesperson report"] ?? []).some((r) => r.Owner === owner)) setOwner("");
+  }, [view, owner]);
+  useEffect(() => {
+    let saved = "";
+    try { saved = window.localStorage.getItem(workshopStorageKey) ?? ""; } catch { /* Storage may be disabled in this browser. */ }
+    setWorkshop(saved);
+    setRestoredWorkshopKey(workshopStorageKey);
+  }, [workshopStorageKey]);
+  useEffect(() => {
+    // Wait for restoration so the initial empty filter cannot erase a saved choice.
+    if (restoredWorkshopKey !== workshopStorageKey) return;
+    try {
+      if (workshop) window.localStorage.setItem(workshopStorageKey, workshop);
+      else window.localStorage.removeItem(workshopStorageKey);
+    } catch { /* Filtering still works when browser storage is unavailable. */ }
+  }, [workshop, workshopStorageKey, restoredWorkshopKey]);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
   useEffect(() => { setPage(0); }, [section, queue, owner, workshop, from, to, search, status, probability, record, activityType]);
   useEffect(() => { if (selected && !dialog.current?.open) dialog.current?.showModal(); if (!selected && dialog.current?.open) dialog.current.close(); }, [selected]);
@@ -71,7 +90,7 @@ export function TagDashboard({ view, busy, error, onRefresh, onLogout }: { view:
   const summary = slaStats(base, now);
   const priorities = leads.filter((l) => queueMatch(l, queue));
   const team = useMemo(() => {
-    const names = new Set([...base.map((l) => l.owner), ...(!owner ? owners : [owner])]);
+    const names = new Set(!owner ? owners : owners.filter((name) => name === owner));
     return [...names].map((name) => {
       const assigned = base.filter((l) => l.owner === name);
       const calls = (view.tables["Call notes"] ?? []).filter((r) => r.Owner === name && inPeriod(r.Date) && (!workshop || assigned.some((l) => l.leadId === r["Lead ID"])));
@@ -104,7 +123,7 @@ export function TagDashboard({ view, busy, error, onRefresh, onLogout }: { view:
   const priorityTabs: Queue[] = ["All priorities", "Unassigned", "Overdue", "Due soon", "Follow-ups missed", "Next action missing", "Timing review", "All leads"];
   const queueControls = <div className={styles.queueTabs} aria-label="Lead priority">{priorityTabs.map((q) => <button key={q} aria-pressed={queue === q} className={queue === q ? styles.chipActive : styles.chip} onClick={() => setQueue(q)}>{q}<span>{leads.filter((l) => queueMatch(l, q)).length}</span></button>)}</div>;
   const participantList = (list: MonitorLead[], limit: number) => <>
-    <div className={styles.desktopTable}><table><thead><tr><th>Participant</th><th>Salesperson</th><th>Contact deadline</th><th>Status</th><th>Next action</th><th><span className={styles.srOnly}>Details</span></th></tr></thead><tbody>{list.slice(page * limit, (page + 1) * limit).map((l) => <tr key={l.id}><td><button className={styles.nameButton} onClick={() => setSelectedId(l.id)}>{l.name}</button><small>{l.workshop}</small></td><td>{l.owner}</td><td><strong className={l.sla === "Overdue" ? styles.redText : l.sla === "Due soon" ? styles.amberText : ""}>{deadlineText(l, now)}</strong><small>{date(l.deadline)}</small></td><td><Badge value={l.status} /></td><td>{l.nextAction}<small>{l.nextAt ? date(l.nextAt) : "Needs an admin update"}</small></td><td><button className={styles.iconButton} aria-label={`View details for ${l.name}`} onClick={() => setSelectedId(l.id)}><ArrowRight size={17} /></button></td></tr>)}</tbody></table></div>
+    <div className={styles.desktopTable}><table><thead><tr><th>Participant</th><th>Salesperson</th><th>Contact deadline</th><th>Status</th><th>Workshop</th><th>Next action</th><th><span className={styles.srOnly}>Details</span></th></tr></thead><tbody>{list.slice(page * limit, (page + 1) * limit).map((l) => <tr key={l.id}><td><button className={styles.nameButton} onClick={() => setSelectedId(l.id)}>{l.name}</button><small>{l.workshop}</small></td><td>{l.owner}</td><td><strong className={l.sla === "Overdue" ? styles.redText : l.sla === "Due soon" ? styles.amberText : ""}>{deadlineText(l, now)}</strong><small>{date(l.deadline)}</small></td><td><Badge value={l.status} /></td><td>{l.workshop || "Not recorded"}</td><td>{l.nextAction}<small>{l.nextAt ? date(l.nextAt) : "Needs an admin update"}</small></td><td><button className={styles.iconButton} aria-label={`View details for ${l.name}`} onClick={() => setSelectedId(l.id)}><ArrowRight size={17} /></button></td></tr>)}</tbody></table></div>
     <div className={styles.mobileList}>{list.slice(page * limit, (page + 1) * limit).map((l) => <article className={styles.leadCard} key={l.id}><div className={styles.between}><button className={styles.nameButton} onClick={() => setSelectedId(l.id)}>{l.name}</button><Badge value={!l.closed && l.sla === "Overdue" ? "Overdue" : l.status} /></div><p className={styles.muted}>{l.workshop}</p><p><Users size={14} />{l.owner}</p><p className={l.sla === "Overdue" ? styles.redText : ""}><Clock3 size={14} />{deadlineText(l, now)}</p><button className={styles.outlineButton} onClick={() => setSelectedId(l.id)}>View details <ArrowRight size={15} /></button></article>)}</div>
     {!list.length && <Empty text="No leads match this view." />}
     {list.length > limit && <Pagination page={page} total={list.length} size={limit} setPage={setPage} />}

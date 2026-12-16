@@ -74,6 +74,31 @@ test("workshop drilldown cannot access workshops outside the tag", () => {
   assert.equal(result.tables.Registrations.length, 1);
 });
 
+test("salesperson roster only lists explicitly matching profile tags, including people without leads", () => {
+  const input = {
+    ...state,
+    salesPeople: [
+      { id: "lp", name: "LP Sales", tags: [" lp ", "Other"] },
+      { id: "idle", name: "LP No Leads", tag: "LP" },
+      { id: "other", name: "Other Sales", tag: "LPP" },
+      { id: "legacy", name: "Legacy Sales" },
+    ],
+    leads: [
+      { id: "one", name: "One", interest: "Growth", assignedTo: "Other Sales" },
+      { id: "two", name: "Two", interest: "Growth", assignedTo: "Legacy Sales" },
+      { id: "three", name: "Three", interest: "Growth", assignedTo: "LP Sales" },
+    ],
+    registrations: [],
+  } as unknown as Parameters<typeof tagView>[0];
+  for (const workshopId of [undefined, "a"]) {
+    const result = tagView(input, "LP", workshopId);
+    assert.deepEqual(result.tables["Salesperson report"].map((r) => r.Owner), ["LP Sales", "LP No Leads"]);
+    assert.equal(result.monitoring.leads.length, 3, "tagging the roster must not hide workshop leads");
+  }
+  input.salesPeople![0].tags = ["LPP"];
+  assert.deepEqual(tagView(input, "LP").tables["Salesperson report"].map((r) => r.Owner), ["LP No Leads"]);
+});
+
 test("legacy form titles resolve by workshop ID while ambiguous unlinked leads remain private", () => {
   const input = { ...state,
     forms: [{ workshopId: "a", title: "Previous inquiry form" }, { workshopId: "a", title: "Registration" }, { workshopId: "b", title: "Registration" }],
