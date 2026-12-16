@@ -78,6 +78,7 @@ export function tagView(state: State, tag: string, workshopId?: string, options?
     const ids = linked.get(l.id)?.slice() ?? [];
     if (l.attendanceSessionId)
       ids.push(sessionIds.get(l.attendanceSessionId) ?? "");
+    const hasStableLink = ids.length > 0;
     const references = [
       l.interest,
       ...(l.workshopsAttended ?? []),
@@ -94,7 +95,7 @@ export function tagView(state: State, tag: string, workshopId?: string, options?
       // A renamed or generic form title cannot override an explicit registration
       // link. Unlinked leads still require an unambiguous workshop reference.
       if (matches?.size !== 1) {
-        if (ids.length) continue;
+        if (hasStableLink) continue;
         return false;
       }
       ids.push([...matches][0].id ?? "");

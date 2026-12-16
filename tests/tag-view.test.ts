@@ -82,6 +82,7 @@ test("legacy form titles resolve by workshop ID while ambiguous unlinked leads r
       { id: "linked", name: "Linked", interest: "Registration", notes: ["Linked note"] },
       { id: "unlinked", name: "Private", interest: "Registration", notes: ["PRIVATE"] },
       { id: "other", name: "Other", interest: "Hidden", notes: ["PRIVATE"] },
+      { id: "unresolved", interest: "Previous inquiry form", sourceDetails: ["Manual: Unknown workshop"], notes: ["PRIVATE"] },
     ],
   } as unknown as Parameters<typeof tagView>[0];
   const result = tagView(input, "LP", "a");
