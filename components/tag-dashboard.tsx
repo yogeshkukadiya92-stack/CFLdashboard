@@ -13,9 +13,13 @@ export type TagDashboardView = { tag: string; username: string; sample?: boolean
 type Section = "Overview" | "Leads" | "Salespeople" | "Call notes" | "Workshops" | "More records";
 type Queue = "All priorities" | "Unassigned" | "Overdue" | "Due soon" | "Follow-ups missed" | "Next action missing" | "Timing review" | "All leads";
 const nav = [{ name: "Overview", label: "Overview", icon: LayoutDashboard }, { name: "Leads", label: "Leads", icon: ListChecks }, { name: "Salespeople", label: "Team", icon: Users }, { name: "Call notes", label: "Notes", icon: MessageSquareText }, { name: "Workshops", label: "Workshops", icon: CalendarDays }] as const;
-const money = (n: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n);
-const date = (v?: string) => v && Number.isFinite(Date.parse(v)) ? new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(v)) : "Not recorded";
-const day = (v: unknown) => { const at = Date.parse(String(v || "")); return Number.isFinite(at) ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at)) : ""; };
+const currencyFormatter = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+const dateFormatter = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const dayFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
+const recordDateFormatter = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
+const money = (n: number) => currencyFormatter.format(n);
+const date = (v?: string) => v && Number.isFinite(Date.parse(v)) ? dateFormatter.format(new Date(v)) : "Not recorded";
+const day = (v: unknown) => { const at = Date.parse(String(v || "")); return Number.isFinite(at) ? dayFormatter.format(new Date(at)) : ""; };
 const needsAttention = (l: MonitorLead) => !l.closed && (l.unassigned || l.sla === "Overdue" || l.sla === "Due soon" || l.followUpOverdue || l.missingNextAction || l.sla === "Unknown");
 const queueMatch = (l: MonitorLead, q: Queue) => q === "All leads" ? true : q === "All priorities" ? needsAttention(l) : !l.closed && (q === "Unassigned" ? l.unassigned : q === "Overdue" ? l.sla === "Overdue" : q === "Due soon" ? l.sla === "Due soon" : q === "Follow-ups missed" ? l.followUpOverdue : q === "Timing review" ? l.sla === "Unknown" : l.missingNextAction);
 function tone(value: string) { return /overdue|late|missed|wrong|lost|not interested|do not call|no answer/i.test(value) ? styles.danger : /due soon|pending|unassigned|unknown|not scheduled|date unknown/i.test(value) ? styles.warning : /on time|confirmed|paid|high|interested|connected/i.test(value) ? styles.good : styles.neutral; }
@@ -60,7 +64,7 @@ export function TagDashboard({ view, busy, error, onRefresh, onLogout }: { view:
   useEffect(() => { if (selected && !dialog.current?.open) dialog.current?.showModal(); if (!selected && dialog.current?.open) dialog.current.close(); }, [selected]);
   useEffect(() => { window.scrollTo({ top: 0, behavior: "instant" }); }, [section]);
   const navigate = (name: Section) => { setSection(name); setSearch(""); setPage(0); if (name === "Leads") setQueue("All leads"); };
-  const inPeriod = (v: unknown) => { const d = day(v); return (!from || (!!d && d >= from)) && (!to || (!!d && d <= to)); };
+  const inPeriod = (v: unknown) => { if (!from && !to) return true; const d = day(v); return (!from || (!!d && d >= from)) && (!to || (!!d && d <= to)); };
   const workshopName = workshops.find((r) => r["Workshop ID"] === workshop)?.Workshop;
   const base = view.monitoring.leads.filter((l) => (!owner || l.owner === owner) && (!workshop || l.workshopId === workshop || l.workshop === workshopName) && inPeriod(l.createdAt));
   const leads = base.filter((l) => (!status || l.status === status) && (!probability || l.probability === probability) && (!search || [l.name, l.mobile, l.email, l.owner, l.workshop, l.status, ...l.advice].join(" ").toLowerCase().includes(search.toLowerCase())));
@@ -82,9 +86,9 @@ export function TagDashboard({ view, busy, error, onRefresh, onLogout }: { view:
     { label: "Due within 4h", count: base.filter((l) => !l.closed && l.sla === "Due soon").length, q: "Due soon", colour: styles.amberText },
     { label: "Follow-ups missed", count: base.filter((l) => l.followUpOverdue).length, q: "Follow-ups missed", colour: "" },
   ];
-  const activityRows = (view.tables["Call notes"] ?? []).filter((r) => (!owner || r.Owner === owner) && inPeriod(r.Date) && (!workshop || view.monitoring.leads.some((l) => l.leadId === r["Lead ID"] && (l.workshopId === workshop || l.workshop === workshopName))));
+  const activityRows = section === "Call notes" ? (view.tables["Call notes"] ?? []).filter((r) => (!owner || r.Owner === owner) && inPeriod(r.Date) && (!workshop || view.monitoring.leads.some((l) => l.leadId === r["Lead ID"] && (l.workshopId === workshop || l.workshop === workshopName)))) : [];
   const noteRows = activityRows.filter((r) => (activityType === "All activity" || r.Type === (activityType === "Notes" ? "Note" : "Call")) && (!search || Object.values(r).join(" ").toLowerCase().includes(search.toLowerCase())));
-  const tableRows = (view.tables[record] ?? []).filter((r) => (!owner || r.Owner === owner) && (!workshop || r.Workshop === workshopName) && inPeriod(r.Date || r.Created || r.Start || r.Due) && (!search || Object.values(r).join(" ").toLowerCase().includes(search.toLowerCase())));
+  const tableRows = section === "More records" ? (view.tables[record] ?? []).filter((r) => (!owner || r.Owner === owner) && (!workshop || r.Workshop === workshopName) && inPeriod(r.Date || r.Created || r.Start || r.Due) && (!search || Object.values(r).join(" ").toLowerCase().includes(search.toLowerCase()))) : [];
   const activeFilters = [owner, workshop, from, to, status, probability].filter(Boolean).length;
   const today = day(new Date(now).toISOString());
   const yesterday = day(new Date(now - 86_400_000).toISOString());
@@ -153,7 +157,7 @@ function displayRecord(key: string, value: TagRow[string]) {
   if (value === null || value === undefined || value === "") return "—";
   if (["Paid", "Due"].includes(key) && typeof value === "number") return money(value);
   if (["Date", "Created", "Start", "End", "Registered", "Next", "Due"].includes(key) && typeof value === "string" && Number.isFinite(Date.parse(value))) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" }).format(new Date(value));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return recordDateFormatter.format(new Date(value));
     return date(value);
   }
   return value;
