@@ -73,3 +73,20 @@ test("workshop drilldown cannot access workshops outside the tag", () => {
   assert.equal(result.tables.Workshops[0]["Workshop ID"], "a");
   assert.equal(result.tables.Registrations.length, 1);
 });
+
+test("legacy form titles resolve by workshop ID while ambiguous unlinked leads remain private", () => {
+  const input = { ...state,
+    forms: [{ workshopId: "a", title: "Previous inquiry form" }, { workshopId: "a", title: "Registration" }, { workshopId: "b", title: "Registration" }],
+    leads: [
+      { id: "old-title", name: "Old form", interest: "Previous inquiry form", notes: ["Saved note"] },
+      { id: "linked", name: "Linked", interest: "Registration", notes: ["Linked note"] },
+      { id: "unlinked", name: "Private", interest: "Registration", notes: ["PRIVATE"] },
+      { id: "other", name: "Other", interest: "Hidden", notes: ["PRIVATE"] },
+    ],
+  } as unknown as Parameters<typeof tagView>[0];
+  const result = tagView(input, "LP", "a");
+  assert.deepEqual(result.leadIds, ["old-title", "linked"]);
+  assert.equal(result.tables["Call notes"].length, 2);
+  assert.equal(result.monitoring.leads.find((l) => l.leadId === "old-title")?.workshop, "Growth");
+  assert.equal(JSON.stringify(result).includes("PRIVATE"), false);
+});

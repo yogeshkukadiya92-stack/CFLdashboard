@@ -13,6 +13,7 @@ type Master = WorkshopTagRecord & { title?: string };
 type State = {
   integrations?: { callflow?: { callRecords?: MonitorCall[] } };
   salesPeople?: (WorkshopTagRecord & { name?: string; code?: string })[];
+  forms?: { workshopId: string; title?: string }[];
   schedules?: {
     workshopId: string;
     batch?: string;
@@ -37,6 +38,15 @@ export function tagView(state: State, tag: string, workshopId?: string, options?
       set.add(w);
       refs.set(key(value), set);
     }
+  }
+  // CRM interests historically store form titles. Resolve these through the
+  // form's stable workshop ID rather than requiring the current master name.
+  for (const form of state.forms ?? []) {
+    const workshop = state.workshops.find((w) => w.id === form.workshopId);
+    if (!workshop || !key(form.title)) continue;
+    const matches = refs.get(key(form.title)) ?? new Set<Master>();
+    matches.add(workshop);
+    refs.set(key(form.title), matches);
   }
   const allowed = state.workshops.filter(
     (w) => w.id && (!workshopId || w.id === workshopId) && workshopHasTag(w, tag) && refs.get(key(w.id))?.size === 1,
@@ -81,10 +91,20 @@ export function tagView(state: State, tag: string, workshopId?: string, options?
     ].filter(key);
     for (const ref of references) {
       const matches = refs.get(key(ref));
-      if (matches?.size !== 1) return false;
+      // A renamed or generic form title cannot override an explicit registration
+      // link. Unlinked leads still require an unambiguous workshop reference.
+      if (matches?.size !== 1) {
+        if (ids.length) continue;
+        return false;
+      }
       ids.push([...matches][0].id ?? "");
     }
     return ids.length > 0 && ids.every((id) => names.has(id));
+  }).map((lead) => {
+    const matches = refs.get(key(lead.interest));
+    const ids = linked.get(lead.id) ?? [];
+    const workshopId = ids.length && new Set(ids).size === 1 ? ids[0] : matches?.size === 1 ? [...matches][0].id : "";
+    return workshopId && names.has(workshopId) ? { ...lead, interest: names.get(workshopId)! } : lead;
   }), options?.notes ?? []);
   const contacts = registrations.map((r) => ({
     Name: r.fullName,
