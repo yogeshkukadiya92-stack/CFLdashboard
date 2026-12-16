@@ -16,3 +16,55 @@
 .app .quickDateActive{background:var(--green);border-color:var(--green);color:#fff}
 .quickDates>span{font-size:11px;color:var(--muted);margin-left:7px}
 @media(max-width:767px){.quickDates{gap:6px;margin-bottom:18px}.app .quickDate,.app .quickDateActive{min-height:44px;padding:9px 14px;font-size:12px}.quickDates>span{flex-basis:100%;margin:3px 0 0;font-size:10px}}
+/* Shared mobile workspace controls. */
+.moreButton{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font-size:12px!important;font-weight:650}
+.activeFilters{display:flex;flex-wrap:wrap;gap:8px;margin:-6px 0 22px;align-items:center}
+.activeFilters>button{display:inline-flex;align-items:center;gap:9px;min-height:40px;max-width:100%;padding:8px 12px;border:0;border-radius:9px;background:#e1f2eb;color:#075f51;text-align:left;font-size:12px!important;overflow-wrap:anywhere}
+.activeFilters svg{flex-shrink:0}.activeFilters .clearFilters{background:transparent;text-decoration:underline;color:var(--muted)}
+.activityTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border:1px solid #dce5e7;border-radius:9px;background:#f7f9fa;margin-bottom:18px}
+.activityTabs button{min-height:43px;display:flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:6px;background:transparent;color:#516970;font-size:13px!important;font-weight:600}
+.activityTabs button[aria-pressed=true]{background:var(--green);color:#fff;box-shadow:0 1px 3px #12362b14}
+.activityTabs button span{font-size:10px;opacity:.8;font-weight:500}
+.noteMeta{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.noteMeta>span{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}.noteMeta svg{flex-shrink:0}
+.accountActions{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:0 0 18px;margin-bottom:18px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+.accountActions>span,.accountActions button{display:flex;align-items:center;gap:8px}.accountActions button{min-height:44px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:9px 12px;color:var(--ink);font-size:12px!important}
+.filterSheet{position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,540px);max-width:100vw;max-height:92dvh;border:0;border-radius:22px 22px 0 0;padding:0;background:#fff;color:var(--ink);box-shadow:0 -8px 40px #12362b1c;overflow:auto;overscroll-behavior:contain}
+.filterSheet::backdrop{background:#142b3066;backdrop-filter:blur(2px)}
+.filterSheetContent{padding:12px 22px calc(24px + env(safe-area-inset-bottom))}.sheetHandle{height:5px;width:42px;background:#b5c0c0;border-radius:4px;margin:0 auto 12px}
+.sheetHeading{display:flex;align-items:center;justify-content:space-between;gap:12px}.sheetHeading h2{font-size:23px;font-weight:750;letter-spacing:-.6px;margin:0}.sheetHeading .iconButton{width:44px;height:44px}
+.sheetHint{font-size:13px;color:var(--muted);line-height:1.6;margin:6px 0 20px}.sheetActions{display:grid;gap:10px;margin-top:24px}
+.primaryAction,.secondaryAction{min-height:48px;padding:12px 16px;border-radius:9px;font-size:15px!important;font-weight:650;border:1px solid var(--green)}
+.primaryAction{background:var(--green);color:#fff}.secondaryAction{background:#fff;color:var(--green)}
+.filterSheet .sheetFields{display:grid;grid-template-columns:1fr 1fr;gap:18px 14px;margin:0;padding:0;border:0;background:transparent}
+.filterSheet .sheetFields label:nth-child(-n+2){grid-column:1/-1;max-width:none}.filterSheet .sheetFields select,.filterSheet .sheetFields input{font-size:16px;min-height:48px;width:100%;padding:10px 12px;min-width:0}
+.filterSheet .sheetFields label{font-size:13px;font-weight:650;gap:7px}.filterSheet .sheetFields label:nth-child(2) select{width:100%}
+@media(max-width:767px){
+ .app{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;background:#f5f8f9}
+ .app .topbar{min-height:66px;padding:10px 16px;padding-top:max(10px,env(safe-area-inset-top));gap:8px}
+ .mobileBrand{gap:9px;min-width:0}.mobileBrand b{font-size:25px}.mobileBrand strong{font-size:11px;color:#425c63;font-weight:600;border-left:1px solid #dbe5e3;padding-left:9px}
+ .headerActions{gap:3px}.headerActions>.iconButton{width:44px;height:44px}.headerActions .desktopLogout{display:none}.moreButton{min-height:44px;padding:9px 10px;font-size:12px!important}.moreButton>svg{display:none}
+ .app .main{padding:22px 16px calc(100px + env(safe-area-inset-bottom))}.pageHeading{margin-bottom:18px;align-items:flex-start}.pageHeading h1{font-size:27px;letter-spacing:-.8px}.pageHeading p{font-size:13px;line-height:1.6;max-width:300px}
+ .app .desktopFilters{display:none}.quickDates{display:grid;grid-template-columns:1.13fr 1fr .85fr 1.12fr;gap:7px;margin:0 0 16px}.quickDates>span{display:none}
+ .app .quickDate,.app .quickDateActive,.quickDates .filterToggle{display:flex;align-items:center;justify-content:center;gap:5px;width:100%;min-height:44px;font-size:12px!important;padding:9px 5px;border-radius:9px;white-space:nowrap}
+ .quickDates .filterToggle{background:var(--green);border-color:var(--green);color:#fff;font-weight:650}.app .quickDateActive{background:#eaf4f1;color:var(--green);border-color:#9abbb0}
+ .activeFilters{margin:0 0 18px;gap:7px}.activeFilters>button{font-size:12px!important;min-height:44px;padding:9px 11px}.activeFilters .clearFilters{padding:7px 3px}
+ .metrics{gap:10px;margin:0 0 18px}.metrics>button,.metrics>div{border-radius:11px;min-height:87px;padding:13px 15px}.metrics span{font-size:12px;line-height:1.4;color:#466069}.metrics strong{font-size:27px;margin-top:5px;letter-spacing:-.7px}
+ .conversationPanel{background:transparent;border:0;padding:0;overflow:visible}.conversationPanel>.sectionHeading{margin-bottom:12px}.conversationPanel>.sectionHeading>h2{font-size:14px;color:#657c82;font-weight:600;order:2}.conversationPanel>.sectionHeading>.search{order:1;border-radius:9px;background:#fff;min-width:0}
+ .conversationPanel>.explanation{font-size:11px;line-height:1.65;margin:0 0 14px}.activityTabs{margin-bottom:14px;background:#fff;border-radius:9px;gap:3px;padding:3px}.activityTabs button{min-height:43px;font-size:12px!important;gap:4px}.activityTabs button span{font-size:10px}
+ .search input{min-height:47px;font-size:16px}.noteList{gap:12px}.note{border:1px solid #e0e8e8;border-radius:12px;padding:16px;background:#fff;min-width:0}.note .between{gap:8px;align-items:flex-start}.note .between>strong{font-size:16px;line-height:1.45;font-weight:700;overflow-wrap:anywhere}.note .badge{font-size:10px;padding:5px 7px;max-width:47%}
+ .noteMeta{gap:5px 12px;margin-top:10px;font-size:11px;line-height:1.6}.noteMeta>span{max-width:100%}.note>p{font-size:14px;line-height:1.65;margin:12px 0 14px}.note .textButton{display:flex;justify-content:space-between;width:100%;min-height:44px;padding:9px 12px;border:1px solid #4a9b86;border-radius:8px;font-size:12px!important;background:#fff;text-align:left}
+ .leadCard{padding:17px;border-radius:12px}.leadCard .nameButton{font-size:16px;min-height:44px}.leadCard>.muted{font-size:12px;line-height:1.6}.leadCard>p:not(.muted){font-size:12px;line-height:1.5}.leadCard .badge{font-size:10px}.outlineButton{min-height:44px;font-size:13px!important}.chip,.chipActive{min-height:44px;font-size:12px!important}.leadFilters select{font-size:16px}
+ .bottomNav{padding:6px 8px calc(7px + env(safe-area-inset-bottom));box-shadow:0 -3px 15px #142b3006}.bottomNav button{min-height:56px;padding:7px 2px;gap:5px;font-size:10px!important;border-radius:10px}.bottomNav button[aria-current=page]{background:#eaf4f0}.bottomNav button svg{width:22px;height:22px}
+ .detailHeader{padding-top:max(12px,env(safe-area-inset-top))}.detailHeader .iconButton{width:44px;height:44px}.detailBody>h2{font-size:25px}.detailFacts>div{padding:15px 12px}.timeline article>p{font-size:14px}.timeline article>small{font-size:11px;line-height:1.6}.detailDialog{overscroll-behavior:contain}.accountActions{font-size:11px}.accountActions button{font-size:12px!important}
+ .recordCard>div{font-size:12px;grid-template-columns:95px minmax(0,1fr);padding:11px 0}.teamName strong{font-size:14px}.teamName small{font-size:11px;line-height:1.55}.teamExtra small{font-size:10px}
+ .pagination button{min-height:44px;font-size:12px}.footer{font-size:10px}
+}
+@media(max-width:359px){.mobileBrand strong{max-width:75px;font-size:10px}.app .main{padding-left:12px;padding-right:12px}.quickDates{gap:5px}.app .quickDate,.app .quickDateActive,.quickDates .filterToggle{font-size:11px!important}.note .between{flex-wrap:wrap}.note .badge{max-width:100%}.sheetHeading h2{font-size:21px}.filterSheetContent{padding-left:16px;padding-right:16px}}
+.app .primaryAction,.app .secondaryAction,.app .moreButton{font-weight:650}
+.notesHelp{font-size:11px;color:var(--muted);line-height:1.65;margin:0 0 16px}.notesHelp summary{cursor:pointer;min-height:36px;display:list-item;list-style-position:inside;padding:8px 0}.notesHelp p{margin:0 0 12px;max-width:800px}
+@media(max-width:767px){.conversationPanel>.sectionHeading>h2{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.notesHelp{font-size:11px;margin:0 0 12px}.notesHelp summary{min-height:36px;padding:6px 0}.notesHelp p{line-height:1.7}}
+.activityMetrics>div,.activityMetrics>button{display:grid;grid-template-columns:26px minmax(0,1fr);column-gap:12px;align-content:center}
+.activityMetrics .metricSymbol{position:static;grid-row:1/3;align-self:center;color:var(--ink);width:24px;height:24px}.activityMetrics>div>span,.activityMetrics>button>span{grid-column:2}.activityMetrics strong{grid-column:2;margin-top:3px}
+@media(max-width:767px){.activityMetrics>div,.activityMetrics>button{column-gap:10px;padding:13px 12px}.activityMetrics span{font-size:11px}.activityMetrics strong{font-size:26px;margin-top:3px}}
+@media(max-width:767px){.activityMetrics>div,.activityMetrics>button{min-height:70px;padding:9px 12px}.activityMetrics>div>span,.activityMetrics>button>span{line-height:1.4}.noteList+.notesHelp{margin:14px 0 0}}
+@media(max-width:767px){.app .textButton,.pageHeading .filterToggle{min-height:44px}.loginForm input{font-size:16px;min-height:48px}.loginForm button{min-height:48px}.loginForm{padding:26px!important}}

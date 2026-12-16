@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { TagDashboard, type TagDashboardView } from "@/components/tag-dashboard";
+import styles from "@/components/tag-dashboard.module.css";
 const url = "/api/auth/tag";
 const input = "rounded-lg border border-slate-300 p-3 text-sm w-full";
 const button =
@@ -55,7 +56,7 @@ export default function Portal() {
     return (
       <main className="grid min-h-screen place-items-center bg-slate-100 p-4">
         <form
-          className="grid w-full max-w-md gap-5 rounded-2xl bg-white p-8 shadow-lg"
+          className={`${styles.loginForm} grid w-full max-w-md gap-5 rounded-2xl bg-white p-8 shadow-lg`}
           onSubmit={(e) => {
             e.preventDefault();
             void load(
@@ -71,6 +72,9 @@ export default function Portal() {
             <input
               className={input}
               autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               name="username"
               required
             />
