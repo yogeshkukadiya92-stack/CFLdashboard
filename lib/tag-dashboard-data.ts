@@ -46,21 +46,38 @@ async function ensureChangeTracking(db: Pool, sources: string[]) {
   const key = sources.join(',');
   let ready = schemaReady.get(key);
   if (!ready) {
-    // One simple-query batch is atomic. Per-table, transactional stamps become
-    // visible with the writes they describe, including deletes and truncation.
+    // One simple-query batch is atomic. Row triggers ignore no-op sync upserts;
+    // transactional stamps become visible with real writes, deletes or truncation.
     const sql = `SELECT pg_advisory_xact_lock(hashtext('cfl_tag_dashboard_versions'));
       CREATE TABLE IF NOT EXISTS public.cfl_tag_dashboard_versions(table_name text PRIMARY KEY,revision bigint NOT NULL DEFAULT 0);
       CREATE OR REPLACE FUNCTION public.cfl_tag_dashboard_changed() RETURNS trigger LANGUAGE plpgsql AS $fn$
       BEGIN
+        IF TG_OP='UPDATE' THEN
+          IF TG_TABLE_NAME='app_state' THEN
+            IF TG_NARGS>0 THEN
+              IF OLD.integrations IS NOT DISTINCT FROM NEW.integrations OR
+                OLD.integrations->'callflow'->'callRecords' IS NOT DISTINCT FROM NEW.integrations->'callflow'->'callRecords' THEN RETURN NULL; END IF;
+            ELSIF ROW(OLD.leads,OLD.workshops,OLD.registrations,OLD.schedules,OLD.attendance_sessions,OLD.attendance_entries,OLD.sales_people,OLD.sales_team_users,OLD.forms)
+              IS NOT DISTINCT FROM ROW(NEW.leads,NEW.workshops,NEW.registrations,NEW.schedules,NEW.attendance_sessions,NEW.attendance_entries,NEW.sales_people,NEW.sales_team_users,NEW.forms) THEN RETURN NULL;
+            END IF;
+          ELSIF TG_TABLE_NAME IN ('cfl_registration_records','cfl_imported_calls') THEN
+            IF OLD.payload IS NOT DISTINCT FROM NEW.payload THEN RETURN NULL; END IF;
+          ELSIF OLD IS NOT DISTINCT FROM NEW THEN RETURN NULL;
+          END IF;
+        END IF;
         UPDATE public.cfl_tag_dashboard_versions SET revision=txid_current()
         WHERE table_name=COALESCE(TG_ARGV[0],TG_TABLE_NAME) AND revision IS DISTINCT FROM txid_current();
         RETURN NULL;
       END $fn$;
       ${sources.map(name => `INSERT INTO public.cfl_tag_dashboard_versions(table_name) VALUES ('${name}') ON CONFLICT DO NOTHING;
-        CREATE OR REPLACE TRIGGER cfl_tag_dashboard_change AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.${name}
+        CREATE OR REPLACE TRIGGER cfl_tag_dashboard_change AFTER INSERT OR UPDATE OR DELETE ON public.${name}
+        FOR EACH ROW EXECUTE FUNCTION public.cfl_tag_dashboard_changed();
+        CREATE OR REPLACE TRIGGER cfl_tag_dashboard_truncate AFTER TRUNCATE ON public.${name}
         FOR EACH STATEMENT EXECUTE FUNCTION public.cfl_tag_dashboard_changed();`).join('\n')}
       INSERT INTO public.cfl_tag_dashboard_versions(table_name) VALUES ('app_state_calls') ON CONFLICT DO NOTHING;
-      CREATE OR REPLACE TRIGGER cfl_tag_dashboard_calls_change AFTER INSERT OR UPDATE OF integrations OR DELETE OR TRUNCATE ON public.app_state
+      CREATE OR REPLACE TRIGGER cfl_tag_dashboard_calls_change AFTER INSERT OR UPDATE OF integrations OR DELETE ON public.app_state
+      FOR EACH ROW EXECUTE FUNCTION public.cfl_tag_dashboard_changed('app_state_calls');
+      CREATE OR REPLACE TRIGGER cfl_tag_dashboard_calls_truncate AFTER TRUNCATE ON public.app_state
       FOR EACH STATEMENT EXECUTE FUNCTION public.cfl_tag_dashboard_changed('app_state_calls');`;
 
     ready = db.query(sql).catch(error => { schemaReady.delete(key); throw error; });

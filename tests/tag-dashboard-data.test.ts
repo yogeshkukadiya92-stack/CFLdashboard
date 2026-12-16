@@ -14,7 +14,10 @@ function fixture(tag: string) {
   const calls = [{id:'call',leadId:'one',startedAt:'2026-12-15T00:00:00Z',connected:true,note:'Keep this note',salespersonName:'Original author'}];
   const db = {query:async (sql:string, params?: unknown[]) => {
     if(sql.includes('pg_advisory_xact_lock')) {
-      assert.match(sql,/AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE/);
+      assert.match(sql,/AFTER INSERT OR UPDATE OR DELETE/);
+      assert.match(sql,/FOR EACH ROW/);
+      assert.match(sql,/AFTER TRUNCATE/);
+      assert.match(sql,/OLD.payload IS NOT DISTINCT FROM NEW.payload/);
       assert.match(sql,/revision=txid_current\(\)/);
       return {rows:[]};
     }
