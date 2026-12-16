@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import type { Pool } from 'pg';
-import { readTagDashboard, importedCallsQuery, backupNotesQuery } from '../lib/tag-dashboard-data.ts';
+import { readTagDashboard, readFastTagDashboard, importedCallsQuery, backupNotesQuery } from '../lib/tag-dashboard-data.ts';
 import { tagView, tagScope } from '../lib/tag-view.ts';
 import { dashboardJson } from '../lib/dashboard-response.ts';
 
@@ -31,7 +31,7 @@ function fixture(tag: string) {
     if(sql===backupNotesQuery || sql.includes('FROM crm_session_participants')) return {rows:[]};
     throw Error(`Unexpected SQL: ${sql}`);
   }} as unknown as Pool;
-  return {db,state,calls,builds:()=>builds,nativeReads:()=>nativeReads,changeCalls:()=>{callsVersion++;version=String(Number(version)+1);calls.push({...calls[0],id:'new-call'});},change:()=>{version=String(Number(version)+1);},fail:(v:boolean)=>{fail=v;}};
+  return {db,state,calls,builds:()=>builds,nativeReads:()=>nativeReads,changeCalls:()=>{callsVersion++;version=String(Number(version)+1);calls.push({...calls[0],id:`new-call-${callsVersion}`});},change:()=>{version=String(Number(version)+1);},fail:(v:boolean)=>{fail=v;}};
 }
 
 test('scoped loader preserves counts/authors and reuses identical reports without rebuilding',async()=>{
@@ -64,10 +64,10 @@ test('conditional responses still authorize first and renew the persistent cooki
     cookies={set:(name:string,value:string)=>this.headers.set('Set-Cookie',`${name}=${value}; HttpOnly`),delete:()=>{}};
   }
   const modules:Record<string,unknown>={
-    'next/server':{NextResponse:ResponseWithCookies},
+    'next/server':{NextResponse:ResponseWithCookies,after:()=>{}},
     '@/lib/tag-db':{tagDb:async()=>({}),reply:(body:unknown,status=200)=>new ResponseWithCookies(JSON.stringify(body),{status})},
     '@/lib/auth':{},'@/lib/sales-session':{},
-    '@/lib/tag-dashboard-data':{readTagDashboard:async()=>{reads++;return {monitoring:{leads:[]},tables:{}};}},
+    '@/lib/tag-dashboard-data':{readFastTagDashboard:async()=>{reads++;return {monitoring:{leads:[]},tables:{}};}},
     '@/lib/dashboard-response':{dashboardJson},
     '@/lib/tag-session':{readTagSession:async()=>allowed?{username:'sample',tag:'LP'}:undefined,tagSessionCookieOptions:{}},
   };
@@ -138,4 +138,29 @@ test('clock-only refreshes keep validators stable but deadline changes still inv
   const after=await readTagDashboard(due.db,'CLOCK-DEADLINE');
   assert.equal(after.monitoring.leads[0].sla,'Overdue');
   assert.equal(dashboardJson(new Request('https://example.test',{headers:{'If-None-Match':beforeTag}}),after).status,200);
+});
+
+test('frequent writes cannot block reopening; deferred refresh publishes new notes and expires',async(t)=>{
+  let now=Date.parse('2026-12-16T02:00:00Z');
+  t.mock.method(Date,'now',()=>now);
+  const f=fixture('FAST-REOPEN');
+  const pending:Array<()=>Promise<void>>=[];
+  const defer=(task:()=>Promise<void>)=>{pending.push(task);};
+  const first=await readFastTagDashboard(f.db,'FAST-REOPEN',undefined,defer);
+  f.changeCalls(); now+=16_000;
+  assert.strictEqual(await readFastTagDashboard(f.db,'FAST-REOPEN',undefined,defer),first);
+  assert.equal(f.nativeReads(),1,'opening must not await the changed call source');
+  await readFastTagDashboard(f.db,'FAST-REOPEN',undefined,defer);
+  assert.equal(pending.length,1,'coalesce refreshes for the same tag');
+  await pending.shift()!();
+  const updated=await readFastTagDashboard(f.db,'FAST-REOPEN',undefined,defer);
+  assert.equal(updated.tables['Call notes'].length,2);
+  f.changeCalls();
+  const manual=await readFastTagDashboard(f.db,'FAST-REOPEN',undefined,defer,true);
+  assert.equal(manual.tables['Call notes'].length,3,'manual refresh must wait for current notes');
+  const hidden=await readFastTagDashboard(f.db,'FAST-HIDDEN',undefined,defer);
+  assert.equal(hidden.monitoring.leads.length,0);
+  now+=91_000; f.changeCalls();
+  const expired=await readFastTagDashboard(f.db,'FAST-REOPEN',undefined,defer);
+  assert.equal(expired.tables['Call notes'].length,4,'expired snapshots must await fresh data');
 });

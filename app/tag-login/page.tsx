@@ -10,7 +10,7 @@ export default function Portal() {
   const [view, setView] = useState<TagDashboardView>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  async function load(method = "GET", body?: unknown, workshopId = "") {
+  async function load(method = "GET", body?: unknown, workshopId = "", fresh = false) {
     setBusy(true);
     setError("");
     try {
@@ -20,7 +20,10 @@ export default function Portal() {
         return;
       }
       const endpoint = sample ? url + "/sample" : url;
-      const res = await fetch(workshopId ? endpoint + "?workshopId=" + encodeURIComponent(workshopId) : endpoint, {
+      const query = new URLSearchParams();
+      if (workshopId) query.set("workshopId", workshopId);
+      if (fresh) query.set("fresh", "1");
+      const res = await fetch(endpoint + (query.size ? "?" + query : ""), {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -44,7 +47,7 @@ export default function Portal() {
   }
   useEffect(() => {
     void load();
-    const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, 60_000);
+    const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, 15_000);
     return () => clearInterval(timer);
   }, []);
   const alert = error && (
@@ -96,5 +99,5 @@ export default function Portal() {
         </form>
       </main>
     );
-  return <TagDashboard view={view} busy={busy} error={error} onRefresh={() => void load()} onLogout={() => void load("DELETE")} />;
+  return <TagDashboard view={view} busy={busy} error={error} onRefresh={() => void load("GET", undefined, "", true)} onLogout={() => void load("DELETE")} />;
 }

@@ -1,10 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { tagDb, reply } from "@/lib/tag-db";
 import { AUTH_COOKIE_NAME } from "@/lib/auth";
 import { SALES_SESSION_COOKIE } from "@/lib/sales-session";
-import { readTagDashboard } from "@/lib/tag-dashboard-data";
+import { readFastTagDashboard } from "@/lib/tag-dashboard-data";
 import { dashboardJson } from "@/lib/dashboard-response";
 
 import { createTagSession, readTagSession, deleteTagSession, tagSessionCookieOptions } from "@/lib/tag-session";
@@ -67,7 +67,7 @@ async function handle(req: NextRequest) {
     }
     const user = await readTagSession(db, token);
     if (!user) return denied();
-    const view = await readTagDashboard(db, user.tag, req.nextUrl.searchParams.get("workshopId") || undefined);
+    const view = await readFastTagDashboard(db, user.tag, req.nextUrl.searchParams.get("workshopId") || undefined, after, req.nextUrl.searchParams.has("fresh"));
     const payload = dashboardJson(req, { ...user, ...view });
     const res = new NextResponse(payload.body, { status: payload.status, headers: payload.headers });
     // Renew the persistent session even when the browser reuses its cached body.

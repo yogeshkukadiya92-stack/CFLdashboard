@@ -6,6 +6,35 @@ import { reconcileSalesPeople } from "./sales-person-reconciliation.ts";
 
 type State = Parameters<typeof tagView>[0] & { salesTeamUsers: SalesTeamUser[] };
 const caches = new Map<string, { dataVersion: string; version: string; value: ReturnType<typeof buildDashboard> }>();
+type Dashboard = Awaited<ReturnType<typeof buildDashboard>>;
+const recent = new Map<string, { report: Dashboard; checkedAt: number; refreshing: boolean }>();
+
+// The caller must validate the live session first. Keep the previous complete
+// snapshot responsive while frequent CallFlow writes are reconciled after send.
+// Never serve a snapshot older than the normal refresh interval plus one read.
+export async function readFastTagDashboard(db: Pool, tag: string, workshopId: string | undefined,
+  defer: (task: () => Promise<void>) => void, force = false) {
+  const key = JSON.stringify([tag, workshopId ?? '']);
+  const previous = recent.get(key);
+  const refresh = async () => {
+    const report = await readTagDashboard(db, tag, workshopId);
+    recent.delete(key);
+    recent.set(key, { report, checkedAt: Date.now(), refreshing: false });
+    if (recent.size > 3) recent.delete(recent.keys().next().value!);
+    return report;
+  };
+  if (!force && previous && Date.now() - previous.checkedAt < 90_000) {
+    if (!previous.refreshing && Date.now() - previous.checkedAt >= 15_000) {
+      previous.refreshing = true;
+      defer(async () => {
+        try { await refresh(); }
+        catch { previous.refreshing = false; }
+      });
+    }
+    return previous.report;
+  }
+  return refresh();
+}
 
 export const importedCallsQuery = `SELECT c.payload FROM cfl_imported_calls c
   JOIN (SELECT DISTINCT unnest($1::text[]) AS id) allowed ON c.payload->>'leadId'=allowed.id`;
