@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import ts from 'typescript';
+import type { Pool } from 'pg';
+import { readTagDashboard, importedCallsQuery, backupNotesQuery } from '../lib/tag-dashboard-data.ts';
+import { tagView } from '../lib/tag-view.ts';
+import { dashboardJson } from '../lib/dashboard-response.ts';
+
+function fixture(tag: string) {
+  const state = {workshops:[{id:'w',name:'Visible',tag},{id:'private',name:'Hidden',tag:'OTHER'}],leads:[{id:'one',name:'Sample',interest:'Visible',assignedTo:'Owner',createdAt:'2026-12-01T00:00:00Z'},{id:'secret',name:'PRIVATE',interest:'Hidden'}],registrations:[],forms:[],salesPeople:[],salesTeamUsers:[],attendanceSessions:[],attendanceEntries:[]};
+  let version='1', builds=0, fail=false;
+  const calls = [{id:'call',leadId:'one',startedAt:'2026-12-15T00:00:00Z',connected:true,note:'Keep this note',salespersonName:'Original author'}];
+  const db = {query:async (sql:string, params?: unknown[]) => {
+    if(sql.includes('pg_advisory_xact_lock')) {
+      assert.match(sql,/AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE/);
+      assert.match(sql,/revision=txid_current\(\)/);
+      return {rows:[]};
+    }
+    if(sql.includes('to_regclass')) return {rows:[{registrations:true,calls:true,notes:true,sales:true}]};
+    if(sql.includes(' AS version')) return {rows:[{version}]};
+    if(sql.startsWith('SELECT leads,')) { builds++; if(fail) throw Error('offline'); return {rows:[structuredClone(state)]}; }
+    if(sql.startsWith('SELECT payload FROM cfl_registration_records')) return {rows:[]};
+    if(sql.includes('FROM app_state,jsonb_array_elements')) { assert.deepEqual(params,[['one']]); return {rows:calls}; }
+    if(sql===importedCallsQuery) { assert.deepEqual(params,[['one']]); return {rows:calls.map(payload=>({payload}))}; }
+    if(sql===backupNotesQuery || sql.includes('FROM crm_session_participants')) return {rows:[]};
+    throw Error(`Unexpected SQL: ${sql}`);
+  }} as unknown as Pool;
+  return {db,state,calls,builds:()=>builds,change:()=>{version=String(Number(version)+1);},fail:(v:boolean)=>{fail=v;}};
+}
+
+test('scoped loader preserves counts/authors and reuses identical reports without rebuilding',async()=>{
+  const f=fixture('CACHE-A');
+  const [first,second]=await Promise.all([readTagDashboard(f.db,'CACHE-A'),readTagDashboard(f.db,'CACHE-A')]);
+  assert.strictEqual(first,second);
+  assert.equal(f.builds(),1);
+  const expected=tagView(f.state as unknown as Parameters<typeof tagView>[0],'CACHE-A',undefined,{calls:[...f.calls,...f.calls]});
+  assert.deepEqual(first.tables['Call notes'],expected.tables['Call notes']);
+  assert.equal(first.tables['Call notes'].length,1);
+  assert.equal(first.tables['Call notes'][0]['Recorded by'],'Original author');
+  assert.ok(!JSON.stringify(first).includes('PRIVATE'));
+  f.change(); await readTagDashboard(f.db,'CACHE-A'); assert.equal(f.builds(),2);
+});
+test('failed reports are evicted and different tag scopes cannot reuse a cached response',async()=>{
+  const f=fixture('CACHE-B'); f.fail(true);
+  await assert.rejects(readTagDashboard(f.db,'CACHE-B'),/offline/);
+  f.fail(false); await readTagDashboard(f.db,'CACHE-B'); assert.equal(f.builds(),2);
+  // No allowed leads => no scoped call queries and no private record exposure.
+  const hidden=await readTagDashboard(f.db,'DENIED');
+  assert.equal(hidden.monitoring.leads.length,0);
+});
+
+test('conditional responses still authorize first and renew the persistent cookie on 304',async()=>{
+  let allowed=true, reads=0;
+  class ResponseWithCookies extends Response {
+    cookies={set:(name:string,value:string)=>this.headers.set('Set-Cookie',`${name}=${value}; HttpOnly`),delete:()=>{}};
+  }
+  const modules:Record<string,unknown>={
+    'next/server':{NextResponse:ResponseWithCookies},
+    '@/lib/tag-db':{tagDb:async()=>({}),reply:(body:unknown,status=200)=>new ResponseWithCookies(JSON.stringify(body),{status})},
+    '@/lib/auth':{},'@/lib/sales-session':{},
+    '@/lib/tag-dashboard-data':{readTagDashboard:async()=>{reads++;return {monitoring:{leads:[]},tables:{}};}},
+    '@/lib/dashboard-response':{dashboardJson},
+    '@/lib/tag-session':{readTagSession:async()=>allowed?{username:'sample',tag:'LP'}:undefined,tagSessionCookieOptions:{}},
+  };
+  const route={} as {GET:(req:Request)=>Promise<Response>};
+  const require=createRequire(import.meta.url);
+  const source=ts.transpileModule(readFileSync(new URL('../app/api/auth/tag/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  new Function('require','exports',source)((name:string)=>name in modules?modules[name]:require(name),route);
+  function request(etag='') {return Object.assign(new Request('https://example.test/api/auth/tag',{headers:etag?{'If-None-Match':etag}:{}}),{cookies:{get:()=>({value:'fixture-token'})},nextUrl:new URL('https://example.test/api/auth/tag')});}
+  const first=await route.GET(request()); assert.equal(first.status,200);
+  const cached=await route.GET(request(first.headers.get('etag')!)); assert.equal(cached.status,304);
+  assert.match(cached.headers.get('set-cookie')!,/HttpOnly/);
+  allowed=false; const denied=await route.GET(request(first.headers.get('etag')!));
+  assert.equal(denied.status,401); assert.equal(reads,2,'revoked sessions must not access the cache');
+});

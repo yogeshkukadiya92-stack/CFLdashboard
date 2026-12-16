@@ -1,12 +1,11 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { tagDb, reply } from "@/lib/tag-db";
-import { getAppState } from "@/lib/db";
-import { tagView, tagScope } from "@/lib/tag-view";
 import { AUTH_COOKIE_NAME } from "@/lib/auth";
 import { SALES_SESSION_COOKIE } from "@/lib/sales-session";
-import { dashboardBackupNotes, dashboardBackupNotesQuery, type BackedUpNote } from "@/lib/callflow-dashboard-notes";
+import { readTagDashboard } from "@/lib/tag-dashboard-data";
+import { dashboardJson } from "@/lib/dashboard-response";
 
 import { createTagSession, readTagSession, deleteTagSession, tagSessionCookieOptions } from "@/lib/tag-session";
 
@@ -68,41 +67,10 @@ async function handle(req: NextRequest) {
     }
     const user = await readTagSession(db, token);
     if (!user) return denied();
-    const state = await getAppState();
-    if (!state) throw Error();
-    const workshopId = req.nextUrl.searchParams.get("workshopId") || undefined;
-    const leadIds = tagScope(state, user.tag, workshopId).leads.map((lead) => lead.id);
-    const users = state.salesTeamUsers as { id: string; name: string }[];
-    const backedUpNotes = leadIds.length && users.length
-      ? await db.query<BackedUpNote>(dashboardBackupNotesQuery, [users.map((u) => u.id), leadIds]).catch((error) => {
-          if (error.code === "42P01") return { rows: [] };
-          throw error;
-        })
-      : { rows: [] };
-    let calls = [];
-    if (leadIds.length && (await db.query("SELECT to_regclass('cfl_imported_calls') AS existing")).rows[0].existing) {
-      const imported = await db.query("SELECT payload FROM cfl_imported_calls WHERE payload->>'leadId'=ANY($1::text[])", [leadIds]);
-      calls = imported.rows.map((r) => r.payload);
-    }
-    const view = tagView(state, user.tag, workshopId, { calls, notes: dashboardBackupNotes(backedUpNotes.rows, leadIds, users) });
-    let sales = [];
-    if (
-      leadIds.length &&
-      (
-        await db.query(
-          "SELECT to_regclass('crm_session_participants') AS existing",
-        )
-      ).rows[0].existing
-    ) {
-      sales = (
-        await db.query(
-          `SELECT s.session_date AS "Date", s.start_time AS "Time", s.status AS "Status", p.lead_name AS "Name"
-FROM crm_session_participants p JOIN crm_sales_sessions s ON s.id=p.session_id WHERE p.lead_id=ANY($1::text[]) ORDER BY s.session_date DESC`,
-          [leadIds],
-        )
-      ).rows;
-    }
-    const res = reply({ ...user, monitoring: view.monitoring, tables: { ...view.tables, "Sales sessions": sales } });
+    const view = await readTagDashboard(db, user.tag, req.nextUrl.searchParams.get("workshopId") || undefined);
+    const payload = dashboardJson(req, { ...user, ...view });
+    const res = new NextResponse(payload.body, { status: payload.status, headers: payload.headers });
+    // Renew the persistent session even when the browser reuses its cached body.
     res.cookies.set(cookie, token, tagSessionCookieOptions);
     return res;
   } catch {

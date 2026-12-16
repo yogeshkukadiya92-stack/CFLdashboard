@@ -24,7 +24,7 @@ export default function Portal() {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        cache: "no-store",
+        cache: method === "GET" ? "no-cache" : "no-store",
       });
       const data = await res.json();
       if (!res.ok) {
