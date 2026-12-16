@@ -27,10 +27,18 @@ const stateQuery = `SELECT leads,workshops,registrations,schedules,
 // Never transfer integration credentials, unrelated payloads or raw call metadata.
 const stateCallsQuery = `SELECT c->>'id' AS id,c->>'eventUuid' AS "eventUuid",c->>'leadId' AS "leadId",
   c->>'startedAt' AS "startedAt",COALESCE((c->>'connected')::boolean,false) AS connected,
-  c->>'outcome' AS outcome,c->>'note' AS note,c->>'salespersonName' AS "salespersonName",
-  NULLIF(c->>'durationSeconds','')::numeric AS "durationSeconds"
+  c->>'outcome' AS outcome,c->>'note' AS note,c->>'salespersonName' AS "salespersonName"
   FROM app_state,jsonb_array_elements(COALESCE(integrations->'callflow'->'callRecords','[]'::jsonb)) c
-  JOIN (SELECT DISTINCT unnest($1::text[]) AS id) allowed ON c->>'leadId'=allowed.id WHERE app_state.id=1`;
+  WHERE app_state.id=1`;
+const sourceCache = new Map<string,{version: string; value: Promise<unknown>}>();
+function reuseSource<T>(key: string, version: string, load: () => Promise<T>): Promise<T> {
+  const cached = sourceCache.get(key);
+  if(cached?.version===version) return cached.value as Promise<T>;
+  const value = load().catch(error => { if(sourceCache.get(key)?.value===value) sourceCache.delete(key); throw error; });
+  sourceCache.set(key,{version,value});
+  return value;
+}
+
 
 type Tables = { registrations: boolean; calls: boolean; notes: boolean; sales: boolean };
 const schemaReady = new Map<string, Promise<unknown>>();
@@ -45,12 +53,16 @@ async function ensureChangeTracking(db: Pool, sources: string[]) {
       CREATE OR REPLACE FUNCTION public.cfl_tag_dashboard_changed() RETURNS trigger LANGUAGE plpgsql AS $fn$
       BEGIN
         UPDATE public.cfl_tag_dashboard_versions SET revision=txid_current()
-        WHERE table_name=TG_TABLE_NAME AND revision IS DISTINCT FROM txid_current();
+        WHERE table_name=COALESCE(TG_ARGV[0],TG_TABLE_NAME) AND revision IS DISTINCT FROM txid_current();
         RETURN NULL;
       END $fn$;
       ${sources.map(name => `INSERT INTO public.cfl_tag_dashboard_versions(table_name) VALUES ('${name}') ON CONFLICT DO NOTHING;
         CREATE OR REPLACE TRIGGER cfl_tag_dashboard_change AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.${name}
-        FOR EACH STATEMENT EXECUTE FUNCTION public.cfl_tag_dashboard_changed();`).join('\n')}`;
+        FOR EACH STATEMENT EXECUTE FUNCTION public.cfl_tag_dashboard_changed();`).join('\n')}
+      INSERT INTO public.cfl_tag_dashboard_versions(table_name) VALUES ('app_state_calls') ON CONFLICT DO NOTHING;
+      CREATE OR REPLACE TRIGGER cfl_tag_dashboard_calls_change AFTER INSERT OR UPDATE OF integrations OR DELETE OR TRUNCATE ON public.app_state
+      FOR EACH STATEMENT EXECUTE FUNCTION public.cfl_tag_dashboard_changed('app_state_calls');`;
+
     ready = db.query(sql).catch(error => { schemaReady.delete(key); throw error; });
     schemaReady.set(key, ready);
   }
@@ -58,27 +70,31 @@ async function ensureChangeTracking(db: Pool, sources: string[]) {
   return key;
 }
 
-async function buildDashboard(db: Pool, tag: string, workshopId: string | undefined, tables: Tables) {
-  const [snapshot, records] = await Promise.all([
-    db.query<State>(stateQuery),
-    tables.registrations ? db.query('SELECT payload FROM cfl_registration_records ORDER BY created_at DESC,external_id DESC') : Promise.resolve({rows: []}),
+async function buildDashboard(db: Pool, tag: string, workshopId: string | undefined, tables: Tables, revisions: Record<string,string>) {
+  const [snapshot, records, native] = await Promise.all([
+    reuseSource("state", `${revisions.app_state}:${tables.registrations}`, () => db.query<State>(tables.registrations ? stateQuery.replace("workshops,registrations,schedules", "workshops,schedules") : stateQuery)),
+    tables.registrations ? reuseSource("registrations", revisions.cfl_registration_records, () => db.query('SELECT payload FROM cfl_registration_records ORDER BY created_at DESC,external_id DESC')) : Promise.resolve({rows: []}),
+    reuseSource("native calls", revisions.app_state_calls, () => db.query<import("./tag-monitoring.ts").MonitorCall>(stateCallsQuery)),
   ]);
-  const state = snapshot.rows[0];
-  if (!state) throw new Error('Dashboard state unavailable');
+  if (!snapshot.rows[0]) throw new Error('Dashboard state unavailable');
+  const state = {...snapshot.rows[0]};
   if (records.rows.length) state.registrations = records.rows.map(r => r.payload);
+  else if (tables.registrations) state.registrations = (await reuseSource("legacy registrations", revisions.app_state, () => db.query('SELECT registrations FROM app_state WHERE id=1'))).rows[0]?.registrations ?? [];
+
   state.salesPeople = reconcileSalesPeople(state.salesPeople ?? [], state.salesTeamUsers) as State['salesPeople'];
-  const leadIds = tagScope(state, tag, workshopId).leads.map(l => l.id);
+  const scope = tagScope(state, tag, workshopId);
+  const leadIds = scope.leads.map(l => l.id);
   const users = state.salesTeamUsers ?? [];
   const none = Promise.resolve({rows: []});
-  const [native, imported, notes, sales] = await Promise.all([
-    leadIds.length ? db.query(stateCallsQuery, [leadIds]) : none,
+  const [imported, notes, sales] = await Promise.all([
     leadIds.length && tables.calls ? db.query(importedCallsQuery, [leadIds]) : none,
     leadIds.length && users.length && tables.notes ? db.query<BackedUpNote>(backupNotesQuery, [users.map(u => u.id),leadIds]) : none,
     leadIds.length && tables.sales ? db.query(`SELECT s.session_date AS "Date",s.start_time AS "Time",s.status AS "Status",p.lead_name AS "Name"
       FROM crm_session_participants p JOIN crm_sales_sessions s ON s.id=p.session_id
       JOIN (SELECT DISTINCT unnest($1::text[]) AS id) allowed ON p.lead_id=allowed.id ORDER BY s.session_date DESC`, [leadIds]) : none,
   ]);
-  const view = tagView(state,tag,workshopId,{ calls: [...native.rows,...imported.rows.map(r => r.payload)], notes: dashboardBackupNotes(notes.rows,leadIds,users) });
+  const allowed = new Set(leadIds);
+  const view = tagView(state,tag,workshopId,{ scope, calls: [...native.rows.filter(call => allowed.has(call.leadId)),...imported.rows.map(r => r.payload)], notes: dashboardBackupNotes(notes.rows,leadIds,users) });
   return {monitoring: view.monitoring,tables: {...view.tables,'Sales sessions': sales.rows}};
 }
 
@@ -94,13 +110,13 @@ export async function readTagDashboard(db: Pool, tag: string, workshopId?: strin
   const sources = ['app_state',...(tables.registrations ? ['cfl_registration_records'] : []),...(tables.calls ? ['cfl_imported_calls'] : []),...(tables.sales ? ['crm_sales_sessions','crm_session_participants'] : [])];
   if (tables.notes) sources.push('callflow_account_backup_records');
   const catalogKey = await ensureChangeTracking(db,sources);
-  const {rows: [stamp]} = await db.query(`SELECT md5(string_agg(table_name||':'||revision::text,',' ORDER BY table_name)) AS version FROM public.cfl_tag_dashboard_versions`);
+  const {rows: [stamp]} = await db.query(`SELECT md5(string_agg(table_name||':'||revision::text,',' ORDER BY table_name)) AS version, jsonb_object_agg(table_name,revision::text) AS revisions FROM public.cfl_tag_dashboard_versions`);
   // Refresh time-dependent contact deadlines at the existing one-minute cadence.
   const version = `${catalogKey}:${stamp.version}:${Math.floor(Date.now()/60_000)}`;
   const key = JSON.stringify([tag,workshopId ?? '']);
   const cached = caches.get(key);
   if (cached?.version === version) return cached.value;
-  const value = buildDashboard(db,tag,workshopId,tables);
+  const value = buildDashboard(db,tag,workshopId,tables,stamp.revisions);
   caches.delete(key);
   caches.set(key,{version,value});
   if (caches.size>3) caches.delete(caches.keys().next().value!);

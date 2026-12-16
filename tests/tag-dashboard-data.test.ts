@@ -5,12 +5,12 @@ import { createRequire } from 'node:module';
 import ts from 'typescript';
 import type { Pool } from 'pg';
 import { readTagDashboard, importedCallsQuery, backupNotesQuery } from '../lib/tag-dashboard-data.ts';
-import { tagView } from '../lib/tag-view.ts';
+import { tagView, tagScope } from '../lib/tag-view.ts';
 import { dashboardJson } from '../lib/dashboard-response.ts';
 
 function fixture(tag: string) {
   const state = {workshops:[{id:'w',name:'Visible',tag},{id:'private',name:'Hidden',tag:'OTHER'}],leads:[{id:'one',name:'Sample',interest:'Visible',assignedTo:'Owner',createdAt:'2026-12-01T00:00:00Z'},{id:'secret',name:'PRIVATE',interest:'Hidden'}],registrations:[],forms:[],salesPeople:[],salesTeamUsers:[],attendanceSessions:[],attendanceEntries:[]};
-  let version='1', builds=0, fail=false;
+  let version='1', callsVersion=1, nativeReads=0, builds=0, fail=false;
   const calls = [{id:'call',leadId:'one',startedAt:'2026-12-15T00:00:00Z',connected:true,note:'Keep this note',salespersonName:'Original author'}];
   const db = {query:async (sql:string, params?: unknown[]) => {
     if(sql.includes('pg_advisory_xact_lock')) {
@@ -19,15 +19,16 @@ function fixture(tag: string) {
       return {rows:[]};
     }
     if(sql.includes('to_regclass')) return {rows:[{registrations:true,calls:true,notes:true,sales:true}]};
-    if(sql.includes(' AS version')) return {rows:[{version}]};
+    if(sql.includes(' AS version')) return {rows:[{version,revisions:{app_state:`${tag}:state`,cfl_registration_records:`${tag}:${version}`,app_state_calls:`${tag}:${callsVersion}`}}]};
     if(sql.startsWith('SELECT leads,')) { builds++; if(fail) throw Error('offline'); return {rows:[structuredClone(state)]}; }
+    if(sql.startsWith('SELECT registrations FROM app_state')) return {rows:[{registrations:state.registrations}]};
     if(sql.startsWith('SELECT payload FROM cfl_registration_records')) return {rows:[]};
-    if(sql.includes('FROM app_state,jsonb_array_elements')) { assert.deepEqual(params,[['one']]); return {rows:calls}; }
+    if(sql.includes('FROM app_state,jsonb_array_elements')) { nativeReads++; return {rows:[...calls,{...calls[0],id:'private-call',leadId:'secret',note:'PRIVATE CALL'}]}; }
     if(sql===importedCallsQuery) { assert.deepEqual(params,[['one']]); return {rows:calls.map(payload=>({payload}))}; }
     if(sql===backupNotesQuery || sql.includes('FROM crm_session_participants')) return {rows:[]};
     throw Error(`Unexpected SQL: ${sql}`);
   }} as unknown as Pool;
-  return {db,state,calls,builds:()=>builds,change:()=>{version=String(Number(version)+1);},fail:(v:boolean)=>{fail=v;}};
+  return {db,state,calls,builds:()=>builds,nativeReads:()=>nativeReads,changeCalls:()=>{callsVersion++;version=String(Number(version)+1);calls.push({...calls[0],id:'new-call'});},change:()=>{version=String(Number(version)+1);},fail:(v:boolean)=>{fail=v;}};
 }
 
 test('scoped loader preserves counts/authors and reuses identical reports without rebuilding',async()=>{
@@ -40,7 +41,10 @@ test('scoped loader preserves counts/authors and reuses identical reports withou
   assert.equal(first.tables['Call notes'].length,1);
   assert.equal(first.tables['Call notes'][0]['Recorded by'],'Original author');
   assert.ok(!JSON.stringify(first).includes('PRIVATE'));
-  f.change(); await readTagDashboard(f.db,'CACHE-A'); assert.equal(f.builds(),2);
+  f.change(); await readTagDashboard(f.db,'CACHE-A'); assert.equal(f.builds(),1,'registration changes must not reread unchanged state');
+  assert.equal(f.nativeReads(),1,'registration changes must not reread call history');
+  f.changeCalls(); const updated=await readTagDashboard(f.db,'CACHE-A');
+  assert.equal(f.nativeReads(),2); assert.equal(updated.tables['Call notes'].length,2);
 });
 test('failed reports are evicted and different tag scopes cannot reuse a cached response',async()=>{
   const f=fixture('CACHE-B'); f.fail(true);
@@ -74,4 +78,14 @@ test('conditional responses still authorize first and renew the persistent cooki
   assert.match(cached.headers.get('set-cookie')!,/HttpOnly/);
   allowed=false; const denied=await route.GET(request(first.headers.get('etag')!));
   assert.equal(denied.status,401); assert.equal(reads,2,'revoked sessions must not access the cache');
+});
+
+test('reused selection retains backed-up notes and cannot cross tag or workshop boundaries',()=>{
+  const f=fixture('SCOPE-A');
+  const state=f.state as unknown as Parameters<typeof tagView>[0];
+  const scope=tagScope(state,'SCOPE-A');
+  const notes=[{leadId:'one',activity:{id:'note',type:'note' as const,message:'Saved note',createdBy:'Recorded author',createdAt:'2026-12-15T00:00:00Z'}}];
+  assert.deepEqual(tagView(state,'SCOPE-A',undefined,{scope,notes}).tables['Call notes'],tagView(state,'SCOPE-A',undefined,{notes}).tables['Call notes']);
+  assert.equal(tagView(state,'DENIED',undefined,{scope,notes}).tables['Call notes'].length,0);
+  assert.equal(tagView(state,'SCOPE-A','private',{scope,notes}).tables['Call notes'].length,0);
 });

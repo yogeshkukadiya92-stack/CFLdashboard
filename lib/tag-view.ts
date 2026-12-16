@@ -107,11 +107,14 @@ export function tagScope(state: State, tag: string, workshopId?: string, options
     const workshopId = ids.length && new Set(ids).size === 1 ? ids[0] : matches?.size === 1 ? [...matches][0].id : "";
     return workshopId && names.has(workshopId) ? { ...lead, interest: names.get(workshopId)! } : lead;
   }), options?.notes ?? []);
-  return { names, allowed, sessions, sessionIds, registrations, people, leads };
+  return { tag, workshopId, names, allowed, sessions, sessionIds, registrations, people, leads };
 }
 
-export function tagView(state: State, tag: string, workshopId?: string, options?: { calls?: MonitorCall[]; notes?: DashboardNote[]; now?: number }) {
-  const { names, allowed, sessions, sessionIds, registrations, people, leads } = tagScope(state, tag, workshopId, options);
+export function tagView(state: State, tag: string, workshopId?: string, options?: { calls?: MonitorCall[]; notes?: DashboardNote[]; now?: number; scope?: ReturnType<typeof tagScope> }) {
+  const prepared = options?.scope;
+  const matches = prepared && prepared.tag === tag && prepared.workshopId === workshopId;
+  const { names, allowed, sessions, sessionIds, registrations, people, leads: scopedLeads } = matches ? prepared : tagScope(state, tag, workshopId, options);
+  const leads = matches ? withDashboardNotes(scopedLeads, options?.notes ?? []) : scopedLeads;
   const contacts = registrations.map((r) => ({
     Name: r.fullName,
     Mobile: r.mobile,
