@@ -123,6 +123,7 @@ export default function LoginPage() {
                 {loading ? "Signing in..." : "Login as Master Admin"}
               </button>
             </form>
+            <a href="/tag-login" className="mt-5 block text-center font-bold text-emerald-700">Workshop Tag Login</a>
           </div>
         </div>
       </section>

@@ -110,6 +110,7 @@ const navGroups: NavGroup[] = [
     icon: ShieldCheck,
     label: "Team & Access",
     items: [
+      { href: "/tag-accounts", icon: Target, label: "Workshop Tag Logins" },
       { href: "/sales-person", icon: Target, label: "Sales Person" },
       { href: "/response-access", icon: ShieldCheck, label: "Response Access" },
       { href: "/attendance-team-access", icon: UsersRound, label: "Attendance Team" }

@@ -4,6 +4,7 @@ import { permissionForPath } from "@/lib/sales-permissions";
 import { NextRequest, NextResponse } from "next/server";
 
 const publicPrefixes = [
+  "/tag-login",
   "/login",
   "/sales-login",
   "/register",
