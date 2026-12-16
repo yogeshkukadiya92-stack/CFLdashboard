@@ -29,7 +29,7 @@ type State = {
 };
 const key = (value?: string) => value?.trim().toLowerCase() || "";
 
-export function tagView(state: State, tag: string, workshopId?: string, options?: { calls?: MonitorCall[]; notes?: DashboardNote[]; now?: number }) {
+export function tagScope(state: State, tag: string, workshopId?: string, options?: { notes?: DashboardNote[] }) {
   const refs = new Map<string, Set<Master>>();
   for (const w of state.workshops) {
     for (const value of [w.id, w.name, w.title]) {
@@ -107,6 +107,11 @@ export function tagView(state: State, tag: string, workshopId?: string, options?
     const workshopId = ids.length && new Set(ids).size === 1 ? ids[0] : matches?.size === 1 ? [...matches][0].id : "";
     return workshopId && names.has(workshopId) ? { ...lead, interest: names.get(workshopId)! } : lead;
   }), options?.notes ?? []);
+  return { names, allowed, sessions, sessionIds, registrations, people, leads };
+}
+
+export function tagView(state: State, tag: string, workshopId?: string, options?: { calls?: MonitorCall[]; notes?: DashboardNote[]; now?: number }) {
+  const { names, allowed, sessions, sessionIds, registrations, people, leads } = tagScope(state, tag, workshopId, options);
   const contacts = registrations.map((r) => ({
     Name: r.fullName,
     Mobile: r.mobile,

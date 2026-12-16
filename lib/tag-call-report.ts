@@ -12,7 +12,18 @@ const comparable = (value: string) => value.toLowerCase().replace(/^call (outcom
 
 export type RecordedTagCall = { id: string; eventUuid?: string; leadId: string; startedAt: string; connected: boolean; outcome?: string; note?: string; salespersonName?: string };
 
+export function groupCallsByLead<T extends { leadId: string }>(calls: T[]) {
+  const grouped = new Map<string, T[]>();
+  for (const call of calls) {
+    const rows = grouped.get(call.leadId);
+    if (rows) rows.push(call);
+    else grouped.set(call.leadId, [call]);
+  }
+  return grouped;
+}
+
 export function tagCallNotes(leads: Lead[], calls: RecordedTagCall[] = []) {
+  const callsByLead = groupCallsByLead(calls);
   return leads.flatMap((lead) => {
     const activities = (lead.activities ?? []).filter((a) => a.type === "call" || a.type === "note");
     const rows = activities.map((a) => ({
@@ -29,7 +40,7 @@ export function tagCallNotes(leads: Lead[], calls: RecordedTagCall[] = []) {
           "Recorded by": "Not recorded", Date: "", Type: type, Contacted: contactOutcome(message), Notes: message });
       }
     }
-    const uniqueCalls = new Map(calls.filter((c) => c.leadId === lead.id).map((c) => [c.id, c]));
+    const uniqueCalls = new Map((callsByLead.get(lead.id) ?? []).map((c) => [c.id, c]));
     for (const c of uniqueCalls.values()) {
       const mirrored = activities.findIndex((a) => a.id === c.id || (c.eventUuid && a.id === c.eventUuid));
       if (mirrored >= 0) {

@@ -1,5 +1,5 @@
 import type { Lead, RegistrationEntry } from "./types";
-import { contactOutcome, tagCallNotes } from "./tag-call-report.ts";
+import { contactOutcome, tagCallNotes, groupCallsByLead } from "./tag-call-report.ts";
 
 export type MonitorEvent = { id: string; type: string; message: string; date: string; actor: string };
 export type MonitorCall = { id: string; leadId: string; startedAt: string; connected: boolean; outcome?: string; note?: string; salespersonName?: string; durationSeconds?: number };
@@ -41,6 +41,7 @@ export function buildTagMonitoring(input: {
   leads: Lead[]; registrations: RegistrationEntry[]; workshopNames: Map<string, string>; calls?: MonitorCall[]; now?: number;
 }) {
   const now = input.now ?? Date.now();
+  const callsByLead = groupCallsByLead(input.calls ?? []);
   const leadMap = new Map(input.leads.map((l) => [l.id, l]));
   const registeredLeadIds = new Set(input.registrations.map((r) => r.crmLeadId).filter(Boolean));
   const items: { lead?: Lead; registration?: RegistrationEntry }[] = [
@@ -58,7 +59,7 @@ export function buildTagMonitoring(input: {
         if (!row.Date) timeline.push({ id: `legacy-${i}`, type: row.Type.toLowerCase(), message: row.Notes, date: "", actor: row["Recorded by"] });
       }
     }
-    const calls = [...new Map((input.calls ?? []).filter((c) => c.leadId === lead?.id).map((c) => [c.id, c])).values()];
+    const calls = [...new Map((lead ? callsByLead.get(lead.id) ?? [] : []).map((c) => [c.id, c])).values()];
     for (const c of calls) {
       timeline.push({ id: `call-${c.id}`, type: "call", message: `${c.connected ? "Connected" : "Not connected"}${c.outcome ? ` · ${c.outcome}` : ""}${c.note ? ` · ${c.note}` : ""}`, date: c.startedAt, actor: c.salespersonName || "Not recorded" });
     }

@@ -3,7 +3,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { tagDb, reply } from "@/lib/tag-db";
 import { getAppState } from "@/lib/db";
-import { tagView } from "@/lib/tag-view";
+import { tagView, tagScope } from "@/lib/tag-view";
 import { AUTH_COOKIE_NAME } from "@/lib/auth";
 import { SALES_SESSION_COOKIE } from "@/lib/sales-session";
 import { dashboardBackupNotes, dashboardBackupNotesQuery, type BackedUpNote } from "@/lib/callflow-dashboard-notes";
@@ -91,8 +91,7 @@ async function handle(req: NextRequest) {
     const state = await getAppState();
     if (!state) throw Error();
     const workshopId = req.nextUrl.searchParams.get("workshopId") || undefined;
-    let view = tagView(state, user.tag, workshopId);
-    const { leadIds } = view;
+    const leadIds = tagScope(state, user.tag, workshopId).leads.map((lead) => lead.id);
     const users = state.salesTeamUsers as { id: string; name: string }[];
     const backedUpNotes = leadIds.length && users.length
       ? await db.query<BackedUpNote>(dashboardBackupNotesQuery, [users.map((u) => u.id), leadIds]).catch((error) => {
@@ -105,7 +104,7 @@ async function handle(req: NextRequest) {
       const imported = await db.query("SELECT payload FROM cfl_imported_calls WHERE payload->>'leadId'=ANY($1::text[])", [leadIds]);
       calls = imported.rows.map((r) => r.payload);
     }
-    view = tagView(state, user.tag, workshopId, { calls, notes: dashboardBackupNotes(backedUpNotes.rows, leadIds, users) });
+    const view = tagView(state, user.tag, workshopId, { calls, notes: dashboardBackupNotes(backedUpNotes.rows, leadIds, users) });
     let sales = [];
     if (
       leadIds.length &&
