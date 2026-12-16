@@ -1,5 +1,6 @@
 import { buildTagMonitoring, type MonitorCall } from "./tag-monitoring.ts";
 import { tagCallNotes, tagContactStats } from "./tag-call-report.ts";
+import { withDashboardNotes, type DashboardNote } from "./callflow-dashboard-notes.ts";
 import { workshopHasTag, type WorkshopTagRecord } from "./workshop-tags.ts";
 import type {
   AttendanceEntry,
@@ -27,7 +28,7 @@ type State = {
 };
 const key = (value?: string) => value?.trim().toLowerCase() || "";
 
-export function tagView(state: State, tag: string, workshopId?: string, options?: { calls?: MonitorCall[]; now?: number }) {
+export function tagView(state: State, tag: string, workshopId?: string, options?: { calls?: MonitorCall[]; notes?: DashboardNote[]; now?: number }) {
   const refs = new Map<string, Set<Master>>();
   for (const w of state.workshops) {
     for (const value of [w.id, w.name, w.title]) {
@@ -62,7 +63,7 @@ export function tagView(state: State, tag: string, workshopId?: string, options?
         sessionIds.get(r.attendanceSessionId) === r.workshopId),
   );
   const people = (state.salesPeople ?? []).filter((p) => workshopHasTag(p, tag));
-  const leads = state.leads.filter((l) => {
+  const leads = withDashboardNotes(state.leads.filter((l) => {
     if (!workshopId && people.some((p) => (p.id && p.id === l.assignedSalesPersonId) || (p.name && key(p.name) === key(l.assignedTo)))) return true;
     const ids = linked.get(l.id)?.slice() ?? [];
     if (l.attendanceSessionId)
@@ -84,7 +85,7 @@ export function tagView(state: State, tag: string, workshopId?: string, options?
       ids.push([...matches][0].id ?? "");
     }
     return ids.length > 0 && ids.every((id) => names.has(id));
-  });
+  }), options?.notes ?? []);
   const contacts = registrations.map((r) => ({
     Name: r.fullName,
     Mobile: r.mobile,
