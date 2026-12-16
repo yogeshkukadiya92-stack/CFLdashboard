@@ -1,3 +1,5 @@
+import { buildTagMonitoring, type MonitorCall } from "./tag-monitoring.ts";
+import { tagCallNotes, tagContactStats } from "./tag-call-report.ts";
 import { workshopHasTag, type WorkshopTagRecord } from "./workshop-tags.ts";
 import type {
   AttendanceEntry,
@@ -8,6 +10,8 @@ import type {
 
 type Master = WorkshopTagRecord & { title?: string };
 type State = {
+  integrations?: { callflow?: { callRecords?: MonitorCall[] } };
+  salesPeople?: (WorkshopTagRecord & { name?: string; code?: string })[];
   schedules?: {
     workshopId: string;
     batch?: string;
@@ -23,7 +27,7 @@ type State = {
 };
 const key = (value?: string) => value?.trim().toLowerCase() || "";
 
-export function tagView(state: State, tag: string) {
+export function tagView(state: State, tag: string, workshopId?: string, options?: { calls?: MonitorCall[]; now?: number }) {
   const refs = new Map<string, Set<Master>>();
   for (const w of state.workshops) {
     for (const value of [w.id, w.name, w.title]) {
@@ -34,7 +38,7 @@ export function tagView(state: State, tag: string) {
     }
   }
   const allowed = state.workshops.filter(
-    (w) => w.id && workshopHasTag(w, tag) && refs.get(key(w.id))?.size === 1,
+    (w) => w.id && (!workshopId || w.id === workshopId) && workshopHasTag(w, tag) && refs.get(key(w.id))?.size === 1,
   );
   const names = new Map(
     allowed.map((w) => [w.id!, w.name || w.title || w.id!]),
@@ -57,7 +61,9 @@ export function tagView(state: State, tag: string) {
       (!r.attendanceSessionId ||
         sessionIds.get(r.attendanceSessionId) === r.workshopId),
   );
+  const people = (state.salesPeople ?? []).filter((p) => workshopHasTag(p, tag));
   const leads = state.leads.filter((l) => {
+    if (!workshopId && people.some((p) => (p.id && p.id === l.assignedSalesPersonId) || (p.name && key(p.name) === key(l.assignedTo)))) return true;
     const ids = linked.get(l.id)?.slice() ?? [];
     if (l.attendanceSessionId)
       ids.push(sessionIds.get(l.attendanceSessionId) ?? "");
@@ -86,10 +92,35 @@ export function tagView(state: State, tag: string) {
     City: r.city,
     Workshop: names.get(r.workshopId),
   }));
+  const assignments = [
+    ...leads.map((l) => ({
+      Name: l.name, Mobile: l.mobile, Workshop: l.interest,
+      Owner: l.assignedTo || "Unassigned", Stage: l.stage,
+      Date: l.activities?.filter((a) => a.type === "assignment").map((a) => a.createdAt).sort().at(-1) || "",
+      Registered: l.createdAt, Next: l.nextFollowUp,
+    })),
+    ...registrations.filter((r) => !leads.some((l) => l.id === r.crmLeadId)).map((r) => ({
+      Name: r.fullName, Mobile: r.mobile, Workshop: names.get(r.workshopId),
+      Owner: r.crmSalesPersonName || r.assignedTo || "Unassigned",
+      Stage: r.crmAssignmentStatus || "Pending", Date: "", Registered: r.createdAt, Next: "",
+    })),
+  ];
+  const callNotes = tagCallNotes(leads, [...(state.integrations?.callflow?.callRecords ?? []), ...(options?.calls ?? [])]);
+  const owners = new Set([...(workshopId ? [] : people.map((p) => p.name).filter((n): n is string => !!n)), ...assignments.map((r) => r.Owner), ...callNotes.map((r) => r.Owner)]);
   return {
     leadIds: leads.map((l) => l.id),
+    monitoring: buildTagMonitoring({ leads, registrations, workshopNames: names, calls: [...(state.integrations?.callflow?.callRecords ?? []), ...(options?.calls ?? [])], now: options?.now }),
     tables: {
+      "Salesperson report": [...owners].map((owner) => {
+        const rows = assignments.filter((r) => r.Owner === owner);
+        return { Owner: owner, ...tagContactStats(callNotes.filter((r) => r.Owner === owner)), Leads: rows.length, Won: rows.filter((r) => r.Stage === "Won").length,
+          Pending: rows.filter((r) => r.Stage !== "Won" && r.Stage !== "Lost").length,
+        };
+      }),
+      "Assigned leads": assignments,
+      "Call notes": callNotes,
       Workshops: allowed.map((w) => ({
+        "Workshop ID": w.id!,
         Workshop: names.get(w.id!),
         Type: w.type,
         Facilitator: w.facilitator,
@@ -106,6 +137,8 @@ export function tagView(state: State, tag: string) {
       })),
       Payments: registrations.map((r) => ({
         Name: r.fullName,
+        Owner: r.crmSalesPersonName || r.assignedTo,
+        Date: r.createdAt,
         Workshop: names.get(r.workshopId),
         Paid: r.amountPaid,
         Due: r.amountDue,

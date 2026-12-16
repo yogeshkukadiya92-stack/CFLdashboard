@@ -25,7 +25,7 @@ const state = {
     {
       id: "linked",
       name: "Alice",
-      notes: ["Hidden"],
+      notes: ["Visible call note"],
       followUps: [{ type: "Call", note: "Hidden" }],
     },
     { id: "manual", interest: "growth" },
@@ -50,4 +50,26 @@ test("removed or blank tag returns no records", () => {
     assert.ok(
       Object.values(tagView(state, tag).tables).every((rows) => !rows.length),
     );
+});
+
+test("tag salespeople expose assigned leads and recorded assignment dates", () => {
+  const input = {
+    ...state,
+    salesPeople: [{ id: "sp", name: "LP Sales", tag: "LP" }],
+    leads: [...state.leads, { id: "owned", name: "Owned", assignedTo: "LP Sales", assignedSalesPersonId: "sp", activities: [{ type: "assignment", createdAt: "2026-12-15T10:00:00Z" }] }],
+  } as unknown as Parameters<typeof tagView>[0];
+  const result = tagView(input, "LP");
+  assert.ok(result.leadIds.includes("owned"));
+  const row = result.tables["Assigned leads"].find((r) => r.Name === "Owned");
+  assert.equal(row?.Date, "2026-12-15T10:00:00Z");
+  assert.equal(result.tables["Salesperson report"].find((r) => r.Owner === "LP Sales")?.Leads, 1);
+  assert.ok(!tagView(input, "LP", "a").leadIds.includes("owned"));
+});
+
+test("workshop drilldown cannot access workshops outside the tag", () => {
+  assert.ok(Object.values(tagView(state, "LP", "b").tables).every((rows) => !rows.length));
+  const result = tagView(state, "LP", "a");
+  assert.equal(result.tables.Workshops.length, 1);
+  assert.equal(result.tables.Workshops[0]["Workshop ID"], "a");
+  assert.equal(result.tables.Registrations.length, 1);
 });

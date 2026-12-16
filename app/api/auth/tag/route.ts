@@ -89,7 +89,13 @@ async function handle(req: NextRequest) {
     if (!user) return denied();
     const state = await getAppState();
     if (!state) throw Error();
-    const { leadIds, tables } = tagView(state, user.tag);
+    const workshopId = req.nextUrl.searchParams.get("workshopId") || undefined;
+    let view = tagView(state, user.tag, workshopId);
+    const { leadIds } = view;
+    if (leadIds.length && (await db.query("SELECT to_regclass('cfl_imported_calls') AS existing")).rows[0].existing) {
+      const imported = await db.query("SELECT payload FROM cfl_imported_calls WHERE payload->>'leadId'=ANY($1::text[])", [leadIds]);
+      view = tagView(state, user.tag, workshopId, { calls: imported.rows.map((r) => r.payload) });
+    }
     let sales = [];
     if (
       leadIds.length &&
@@ -107,7 +113,7 @@ FROM crm_session_participants p JOIN crm_sales_sessions s ON s.id=p.session_id W
         )
       ).rows;
     }
-    return reply({ ...user, tables: { ...tables, "Sales sessions": sales } });
+    return reply({ ...user, monitoring: view.monitoring, tables: { ...view.tables, "Sales sessions": sales } });
   } catch {
     return reply({ error: "Could not load workshop data." }, 503);
   }
