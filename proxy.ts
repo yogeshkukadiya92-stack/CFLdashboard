@@ -41,7 +41,8 @@ function isPublicPath(pathname: string) {
 
 function nextWithFreshHtml(pathname: string) {
   const response = NextResponse.next();
-  if (!pathname.startsWith("/_next/") && !pathname.includes(".")) {
+  // The authenticated tag API owns its private, revalidated response policy.
+  if (pathname !== "/api/auth/tag" && !pathname.startsWith("/_next/") && !pathname.includes(".")) {
     response.headers.set("Cache-Control", "private, no-store, max-age=0, must-revalidate");
   }
   return response;

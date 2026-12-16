@@ -5,7 +5,7 @@ import { dashboardBackupNotes, type BackedUpNote } from "./callflow-dashboard-no
 import { reconcileSalesPeople } from "./sales-person-reconciliation.ts";
 
 type State = Parameters<typeof tagView>[0] & { salesTeamUsers: SalesTeamUser[] };
-const caches = new Map<string, { version: string; value: ReturnType<typeof buildDashboard> }>();
+const caches = new Map<string, { dataVersion: string; version: string; value: ReturnType<typeof buildDashboard> }>();
 
 export const importedCallsQuery = `SELECT c.payload FROM cfl_imported_calls c
   JOIN (SELECT DISTINCT unnest($1::text[]) AS id) allowed ON c.payload->>'leadId'=allowed.id`;
@@ -129,13 +129,22 @@ export async function readTagDashboard(db: Pool, tag: string, workshopId?: strin
   const catalogKey = await ensureChangeTracking(db,sources);
   const {rows: [stamp]} = await db.query(`SELECT md5(string_agg(table_name||':'||revision::text,',' ORDER BY table_name)) AS version, jsonb_object_agg(table_name,revision::text) AS revisions FROM public.cfl_tag_dashboard_versions`);
   // Refresh time-dependent contact deadlines at the existing one-minute cadence.
-  const version = `${catalogKey}:${stamp.version}:${Math.floor(Date.now()/60_000)}`;
+  const dataVersion = `${catalogKey}:${stamp.version}`;
+  const version = `${dataVersion}:${Math.floor(Date.now()/60_000)}`;
   const key = JSON.stringify([tag,workshopId ?? '']);
   const cached = caches.get(key);
   if (cached?.version === version) return cached.value;
-  const value = buildDashboard(db,tag,workshopId,tables,stamp.revisions);
+  const value = buildDashboard(db,tag,workshopId,tables,stamp.revisions).then(async report => {
+    // A clock tick can change SLA states, but unchanged source data keeps its
+    // existing snapshot timestamp so it does not force a full body download.
+    if(cached?.dataVersion===dataVersion) {
+      const previous = await cached.value.catch(() => undefined);
+      if(previous) report.monitoring.generatedAt = previous.monitoring.generatedAt;
+    }
+    return report;
+  });
   caches.delete(key);
-  caches.set(key,{version,value});
+  caches.set(key,{dataVersion,version,value});
   if (caches.size>3) caches.delete(caches.keys().next().value!);
   try { return await value; }
   catch (error) { if (caches.get(key)?.value===value) caches.delete(key); throw error; }

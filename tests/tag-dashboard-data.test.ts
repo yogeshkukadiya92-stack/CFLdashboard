@@ -92,3 +92,50 @@ test('reused selection retains backed-up notes and cannot cross tag or workshop 
   assert.equal(tagView(state,'DENIED',undefined,{scope,notes}).tables['Call notes'].length,0);
   assert.equal(tagView(state,'SCOPE-A','private',{scope,notes}).tables['Call notes'].length,0);
 });
+
+test('gzip weak ETags and validator lists reuse the same authorized representation',async()=>{
+  const request=new Request('https://example.test/api/auth/tag');
+  const first=dashboardJson(request,{value:'unchanged'});
+  const etag=first.headers.get('etag')!;
+  const revisit=new Request(request,{headers:{'If-None-Match':`"unrelated", W/${etag}`}});
+  const cached=dashboardJson(revisit,{value:'unchanged'});
+  assert.equal(cached.status,304);
+  assert.equal(await cached.text(),'');
+  assert.equal(dashboardJson(revisit,{value:'changed'}).status,200);
+  assert.equal(cached.headers.get('cache-control'),'private, no-cache');
+  assert.equal(cached.headers.get('vary'),'Cookie');
+});
+test('proxy preserves the tag API cache policy while keeping login HTML and other APIs uncached',async()=>{
+  const modules:Record<string,unknown>={
+    'next/server':{NextResponse:{next:()=>new Response(null)}},
+    '@/lib/auth':{verifyAuthToken:async()=>false},
+    '@/lib/sales-session':{readSalesSession:async()=>null},
+    '@/lib/sales-permissions':{permissionForPath:()=>undefined},
+  };
+  const source=ts.transpileModule(readFileSync(new URL('../proxy.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  const proxy={} as {proxy:(req:Request)=>Promise<Response>};
+  new Function('require','exports',source)((name:string)=>{assert.ok(name in modules,`Unexpected dependency ${name}`);return modules[name];},proxy);
+  const check=async(path:string)=>proxy.proxy(Object.assign(new Request('https://example.test'+path),{nextUrl:new URL('https://example.test'+path),cookies:{get:()=>undefined}}));
+  assert.equal((await check('/api/auth/tag')).headers.get('cache-control'),null);
+  for(const path of ['/tag-login','/api/health','/api/auth/tag/sample']) assert.match((await check(path)).headers.get('cache-control')!,/no-store/);
+});
+
+test('clock-only refreshes keep validators stable but deadline changes still invalidate them',async(t)=>{
+  let now=Date.parse('2026-12-16T00:00:45Z');
+  t.mock.method(Date,'now',()=>now);
+  const f=fixture('CLOCK-STABLE');
+  const first=await readTagDashboard(f.db,'CLOCK-STABLE');
+  const etag=dashboardJson(new Request('https://example.test'),first).headers.get('etag')!;
+  now+=61_000;
+  const unchanged=await readTagDashboard(f.db,'CLOCK-STABLE');
+  assert.equal(dashboardJson(new Request('https://example.test',{headers:{'If-None-Match':etag}}),unchanged).status,304);
+  const due=fixture('CLOCK-DEADLINE');
+  due.state.leads[0].createdAt=new Date(now-86400_000+30_000).toISOString();
+  const before=await readTagDashboard(due.db,'CLOCK-DEADLINE');
+  assert.equal(before.monitoring.leads[0].sla,'Due soon');
+  const beforeTag=dashboardJson(new Request('https://example.test'),before).headers.get('etag')!;
+  now+=61_000;
+  const after=await readTagDashboard(due.db,'CLOCK-DEADLINE');
+  assert.equal(after.monitoring.leads[0].sla,'Overdue');
+  assert.equal(dashboardJson(new Request('https://example.test',{headers:{'If-None-Match':beforeTag}}),after).status,200);
+});
