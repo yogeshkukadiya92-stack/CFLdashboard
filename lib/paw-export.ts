@@ -9,7 +9,8 @@ export function pawExport(state: { registrationLinks?: Record<string, unknown>; 
   const workshops = sourceIds.flatMap(id => {
     const master = masters.find(w => w.id === id);
     const link = links.find(w => w.id === id);
-    const title = str(link?.title) || str(master?.name);
+    // Workshop masters are canonical; registration links can retain older public copy.
+    const title = str(master?.name) || str(link?.title);
     const enabled = master?.pawSyncEnabled;
     const selected = typeof enabled === 'boolean' ? enabled : allowedIds.includes(id) || /\bPAW\b|personality awareness workshop/i.test(`${title} ${str(master?.name)}`);
     if (!selected || !title) return [];

@@ -24,3 +24,14 @@ test('explicit opt-out overrides automatic selection and link creation keeps sta
   assert.deepEqual(before.workshops.map(w=>w.id),after.workshops.map(w=>w.id));
   assert.equal(after.registrations.length,1);
 });
+
+test('master name wins over stale registration link copy without changing registration identity', () => {
+  const result = pawExport({
+    workshops: [{id:'paw-30',name:'PAW - 30',pawSyncEnabled:true}],
+    registrationLinks: {a:{id:'paw-30',title:'PAW 29'}},
+    registrations: Array.from({length:37},(_,i)=>({id:`registration-${i}`,workshopId:'paw-30'})),
+  });
+  assert.deepEqual(result.workshops.map(w=>[w.id,w.title]),[['paw-30','PAW - 30']]);
+  assert.equal(result.registrations.length,37);
+  assert.ok(result.registrations.every(r=>r.workshopId==='paw-30'));
+});
