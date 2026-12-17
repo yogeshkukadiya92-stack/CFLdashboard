@@ -111,11 +111,21 @@ export function TagDashboard({ view, busy, error, onRefresh, onLogout }: { view:
   const activeFilters = [owner, workshop, from, to, status, probability].filter(Boolean).length;
   const today = day(new Date(now).toISOString());
   const yesterday = day(new Date(now - 86_400_000).toISOString());
-  const quickPeriod = !from && !to ? "All time" : from === today && to === today ? "Today" : from === yesterday && to === yesterday ? "Yesterday" : "Custom range";
-  const selectPeriod = (period: string) => {
-    const selectedDay = period === "Today" ? today : period === "Yesterday" ? yesterday : "";
-    setFrom(selectedDay);
-    setTo(selectedDay);
+  // Rolling ranges include today; Last month covers the previous calendar month.
+  const monthStart = new Date(`${today.slice(0, 7)}-01T00:00:00+05:30`);
+  const previousMonthEnd = new Date(monthStart.getTime() - 86_400_000);
+  const periods = [
+    { label: "All time", from: "", to: "" },
+    { label: "Today", from: today, to: today },
+    { label: "Yesterday", from: yesterday, to: yesterday },
+    { label: "Week", from: day(new Date(now - 6 * 86_400_000).toISOString()), to: today },
+    { label: "Last 15 days", from: day(new Date(now - 14 * 86_400_000).toISOString()), to: today },
+    { label: "Last month", from: `${day(previousMonthEnd.toISOString()).slice(0, 7)}-01`, to: day(previousMonthEnd.toISOString()) },
+  ];
+  const quickPeriod = periods.find((period) => period.from === from && period.to === to)?.label ?? "Custom range";
+  const selectPeriod = (period: typeof periods[number]) => {
+    setFrom(period.from);
+    setTo(period.to);
     setPage(0);
   };
   const updateFilters = (value: DashboardFilters) => { setOwner(value.owner); setWorkshop(value.workshop); setFrom(value.from); setTo(value.to); };
@@ -139,7 +149,7 @@ export function TagDashboard({ view, busy, error, onRefresh, onLogout }: { view:
           {sample && <div role="status" className={styles.sample}>Sample preview · Fictional data for reviewing this dashboard.</div>}
           {error && <div role="alert" className={styles.error}>{error} <button onClick={onRefresh}>Retry</button></div>}
           <div className={styles.pageHeading}><div><h1>{heading}</h1><p>{section === "Overview" ? "Every lead. A clear next step." : section === "Call notes" ? "Conversations and salesperson notes." : section === "Workshops" ? "Your workshops, with every detail connected." : "One place to follow every participant."}</p></div>{["Workshops", "More records"].includes(section) && <button className={styles.filterToggle} aria-haspopup="dialog" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(true)}><Filter size={16} />Filters{activeFilters ? ` (${activeFilters})` : ""}</button>}</div>
-          {["Overview", "Leads", "Salespeople", "Call notes"].includes(section) && <div className={styles.quickDates} role="group" aria-label="Date range"><button className={styles.filterToggle} aria-haspopup="dialog" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(true)}><Filter size={16} />Filters{activeFilters ? ` (${activeFilters})` : ""}</button>{["All time", "Today", "Yesterday"].map((period) => <button key={period} type="button" aria-pressed={quickPeriod === period} className={quickPeriod === period ? styles.quickDateActive : styles.quickDate} onClick={() => selectPeriod(period)}>{period}</button>)}<span>{quickPeriod === "Custom range" ? `${from || "Start"} – ${to || "Now"}` : quickPeriod === "All time" ? "All dates" : `${quickPeriod === "Today" ? today : yesterday} · IST`}</span></div>}
+          {["Overview", "Leads", "Salespeople", "Call notes"].includes(section) && <div className={styles.quickDates} role="group" aria-label="Date range"><button className={styles.filterToggle} aria-haspopup="dialog" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(true)}><Filter size={16} />Filters{activeFilters ? ` (${activeFilters})` : ""}</button>{periods.map((period) => <button key={period.label} type="button" aria-pressed={quickPeriod === period.label} className={quickPeriod === period.label ? styles.quickDateActive : styles.quickDate} onClick={() => selectPeriod(period)}>{period.label}</button>)}<span>{quickPeriod === "Custom range" ? `${from || "Start"} – ${to || "Now"}` : quickPeriod === "All time" ? "All dates" : `${from === to ? from : `${from} – ${to}`} · IST`}</span></div>}
           <TagDashboardFilters value={{ owner, workshop, from, to }} owners={owners} workshops={workshops.map((w) => ({ id: String(w["Workshop ID"]), name: String(w.Workshop) }))} open={filtersOpen} onClose={() => setFiltersOpen(false)} onChange={updateFilters} onClear={resetFilters} />
           {!!activeFilters && <div className={styles.activeFilters} aria-label="Active filters">
             {owner && <button onClick={() => setOwner("")} aria-label={`Remove salesperson filter: ${owner}`}>{owner}<X size={14} /></button>}
