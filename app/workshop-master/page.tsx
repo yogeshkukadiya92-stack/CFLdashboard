@@ -102,6 +102,16 @@ type AnalyticsPanel = "cohort" | "overlap" | null;
 type FormWorkflowPanel = "basics" | "automation" | "fields" | "includes" | "preview" | null;
 type WorkshopWorkflowPanel = "info" | "mfw" | "pricing" | null;
 type FollowUpScope = "needs_follow_up" | "completed" | "confirmed" | "confirmed_new" | "waiting" | "repeaters" | "all";
+type SavedWorkshopResponseView = {
+  filters?: ResponseFilterState;
+  hideDuplicates?: boolean;
+  hideWaiting?: boolean;
+  hideRepeaters?: boolean;
+  showParticipants?: boolean;
+  followUpScope?: FollowUpScope;
+  batchId?: string;
+  search?: string;
+};
 type RegistrationLinkConfig = {
   redirectUrl?: string;
   redirectButtonText?: string;
@@ -304,6 +314,7 @@ export default function WorkshopMasterPage() {
   const [savingWorkshop, setSavingWorkshop] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedWorkshopId, setSelectedWorkshopId] = useState<string | null>(null);
+  const currentResponseWorkshopRef = useRef<string | null>(null);
   const [analyticsPanel, setAnalyticsPanel] = useState<AnalyticsPanel>(null);
   const [selectedParticipantBatchId, setSelectedParticipantBatchId] = useState("all");
   const [showParticipants, setShowParticipants] = useState(false);
@@ -321,6 +332,8 @@ export default function WorkshopMasterPage() {
   const [hideRepeaterParticipants, setHideRepeaterParticipants] = useState(false);
   const [participantSearch, setParticipantSearch] = useState("");
   const [responseFilters, setResponseFilters] = useState<ResponseFilterState>({ ...emptyResponseFilters });
+  const [refreshingResponses, setRefreshingResponses] = useState(false);
+  const [responseRefreshMessage, setResponseRefreshMessage] = useState("");
   const [followUpScope, setFollowUpScope] = useState<FollowUpScope>("needs_follow_up");
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<string[]>([]);
   const [responseSalesPersonId, setResponseSalesPersonId] = useState("");
@@ -640,21 +653,24 @@ export default function WorkshopMasterPage() {
   useEffect(() => {
     if (!selectedWorkshopId) return;
     try {
-      const saved = readLocalObject<Record<string, { filters?: ResponseFilterState; hideDuplicates?: boolean; hideWaiting?: boolean; hideRepeaters?: boolean; showParticipants?: boolean }>>(WORKSHOP_RESPONSE_FILTERS_STORAGE_KEY);
-      window.localStorage.setItem(WORKSHOP_RESPONSE_FILTERS_STORAGE_KEY, JSON.stringify({
+      const saved = readLocalObject<Record<string, SavedWorkshopResponseView>>(WORKSHOP_RESPONSE_FILTERS_STORAGE_KEY);
+      writeLocalCache(WORKSHOP_RESPONSE_FILTERS_STORAGE_KEY, {
         ...saved,
         [selectedWorkshopId]: {
           filters: responseFilters,
           hideDuplicates: hideDuplicateParticipants,
           hideWaiting: hideWaitingParticipants,
           hideRepeaters: hideRepeaterParticipants,
-          showParticipants
+          showParticipants,
+          followUpScope,
+          batchId: selectedParticipantBatchId,
+          search: participantSearch
         }
-      }));
+      });
     } catch {
       // Filters are convenience state; ignore storage issues.
     }
-  }, [hideDuplicateParticipants, hideRepeaterParticipants, hideWaitingParticipants, responseFilters, selectedWorkshopId, showParticipants]);
+  }, [hideDuplicateParticipants, hideRepeaterParticipants, hideWaitingParticipants, responseFilters, selectedWorkshopId, showParticipants, followUpScope, selectedParticipantBatchId, participantSearch]);
 
   async function saveRecords(next: WorkshopRecord[]) {
     setRecords(next);
@@ -959,6 +975,8 @@ export default function WorkshopMasterPage() {
   }
 
   async function openWorkshop(record: WorkshopRecord) {
+    currentResponseWorkshopRef.current = record.id;
+    setResponseRefreshMessage("");
     setResponseSalesMessage("");
     setResponseSalesPersonId("");
     setRegistrations(readLocalArray<RegistrationEntry>(REGISTRATION_STORAGE_KEY));
@@ -967,7 +985,7 @@ export default function WorkshopMasterPage() {
     setFollowUpScope("needs_follow_up");
     setSelectedParticipantIds([]);
     try {
-      const saved = readLocalObject<Record<string, { filters?: ResponseFilterState; hideDuplicates?: boolean; hideWaiting?: boolean; hideRepeaters?: boolean; showParticipants?: boolean }>>(WORKSHOP_RESPONSE_FILTERS_STORAGE_KEY);
+      const saved = readLocalObject<Record<string, SavedWorkshopResponseView>>(WORKSHOP_RESPONSE_FILTERS_STORAGE_KEY);
       const workshopState = saved[record.id];
       const hideWaiting = Boolean(workshopState?.hideWaiting);
       const hideRepeaters = Boolean(workshopState?.hideRepeaters);
@@ -975,7 +993,11 @@ export default function WorkshopMasterPage() {
       setHideDuplicateParticipants(Boolean(workshopState?.hideDuplicates));
       setHideWaitingParticipants(hideWaiting);
       setHideRepeaterParticipants(hideRepeaters);
-      setFollowUpScope(hideWaiting ? "all" : "needs_follow_up");
+      const savedScope = workshopState?.followUpScope;
+      setFollowUpScope(savedScope && ["needs_follow_up", "completed", "confirmed", "confirmed_new", "waiting", "repeaters", "all"].includes(savedScope) ? savedScope : hideWaiting ? "all" : "needs_follow_up");
+      const savedBatchId = workshopState?.batchId;
+      setSelectedParticipantBatchId(savedBatchId && record.batches?.some(batch => batch.id === savedBatchId) ? savedBatchId : "all");
+      setParticipantSearch(typeof workshopState?.search === "string" ? workshopState.search : "");
       setShowParticipants(true);
     } catch {
       setResponseFilters({ ...emptyResponseFilters });
@@ -1000,6 +1022,27 @@ export default function WorkshopMasterPage() {
       if (result.recovered) setMessage(`${result.recovered} imported registrations restored and synced.`);
     } catch {
       // Keep locally available registrations visible if CRM recovery is unavailable.
+    }
+  }
+
+  async function refreshWorkshopResponses() {
+    if (refreshingResponses || !selectedWorkshopId) return;
+    const workshopId = selectedWorkshopId;
+    setRefreshingResponses(true);
+    setResponseRefreshMessage("");
+    try {
+      const response = await fetch("/api/registrations/live", { cache: "no-store", signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error("Could not refresh responses. Please try again.");
+      const state = await response.json() as { dbEnabled?: boolean; registrations?: RegistrationEntry[] };
+      if (!state.dbEnabled || !Array.isArray(state.registrations)) throw new Error("Could not refresh responses. Please try again.");
+      writeLocalCache(REGISTRATION_STORAGE_KEY, state.registrations);
+      setRegistrations(state.registrations);
+      setCrmRefresh(value => value + 1);
+      if (currentResponseWorkshopRef.current === workshopId) setResponseRefreshMessage("Responses refreshed. Your filters are unchanged.");
+    } catch (error) {
+      if (currentResponseWorkshopRef.current === workshopId) setResponseRefreshMessage(error instanceof Error ? error.message : "Could not refresh responses. Please try again.");
+    } finally {
+      setRefreshingResponses(false);
     }
   }
 
@@ -1096,6 +1139,7 @@ export default function WorkshopMasterPage() {
   }
 
   function closeOpenedWorkshop() {
+    currentResponseWorkshopRef.current = null;
     setPaymentEntryId(null);
     setShowManualEntry(false);
     setManualEntryError("");
@@ -3017,6 +3061,18 @@ export default function WorkshopMasterPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
+                  <button
+                    aria-label="Refresh workshop responses"
+                    aria-busy={refreshingResponses}
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-black text-slate-700 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-50"
+                    disabled={refreshingResponses}
+                    onClick={() => void refreshWorkshopResponses()}
+                    title="Reload responses while keeping your current filters"
+                    type="button"
+                  >
+                    <RefreshCw className={`size-3.5 ${refreshingResponses ? "animate-spin" : ""}`} />
+                    {refreshingResponses ? "Refreshing…" : "Refresh"}
+                  </button>
                   <button type="button" className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-black text-white hover:bg-emerald-700" aria-expanded={showManualEntry} onClick={() => { setShowManualEntry((value) => !value); setManualEntryError(""); }}>
                     <Plus className="size-3.5" /> Add entry
                   </button>
@@ -3100,6 +3156,8 @@ export default function WorkshopMasterPage() {
                   </button>
                 </div>
               </div>
+
+              {responseRefreshMessage ? <p className="shrink-0 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700" role="status">{responseRefreshMessage}</p> : null}
 
               {showManualEntry && (
                 <form onSubmit={addManualEntry} className="shrink-0 max-h-[55dvh] overflow-y-auto border-b border-emerald-200 bg-emerald-50/50 p-3" aria-label="Add manual workshop enquiry">
