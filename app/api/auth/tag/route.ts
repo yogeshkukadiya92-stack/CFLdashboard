@@ -58,6 +58,7 @@ async function handle(req: NextRequest) {
   const token = req.cookies.get(cookie)?.value;
   if (!token) return denied();
   try {
+    const started = performance.now();
     const db = await tagDb();
     if (req.method === "DELETE") {
       await deleteTagSession(db, token);
@@ -67,8 +68,11 @@ async function handle(req: NextRequest) {
     }
     const user = await readTagSession(db, token);
     if (!user) return denied();
+    const authorized = performance.now();
     const view = await readFastTagDashboard(db, user.tag, req.nextUrl.searchParams.get("workshopId") || undefined, after, req.nextUrl.searchParams.has("fresh"));
+    const reported = performance.now();
     const payload = dashboardJson(req, { ...user, ...view });
+    payload.headers.set("Server-Timing", `auth;dur=${(authorized - started).toFixed(1)}, report;dur=${(reported - authorized).toFixed(1)}, json;dur=${(performance.now() - reported).toFixed(1)}`);
     const res = new NextResponse(payload.body, { status: payload.status, headers: payload.headers });
     // Renew the persistent session even when the browser reuses its cached body.
     res.cookies.set(cookie, token, tagSessionCookieOptions);

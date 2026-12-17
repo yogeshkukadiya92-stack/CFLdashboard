@@ -13,6 +13,8 @@ function portal(fetcher: typeof fetch) {
   const hooks: unknown[] = [];
   let cursor = 0;
   let effect: (() => void) | undefined;
+  let interval: (() => void) | undefined;
+  let dashboardProps: { busy: boolean; onRefresh: () => void; onLogout: () => void } | undefined;
   const react = {
     useState(initial: unknown) {
       const index = cursor++;
@@ -28,22 +30,24 @@ function portal(fetcher: typeof fetch) {
   };
   const modules: Record<string, unknown> = {
     react,
-    '@/components/tag-dashboard': { TagDashboard: () => createElement('p', null, 'Dashboard ready') },
+    '@/components/tag-dashboard': { TagDashboard: (props: typeof dashboardProps) => { dashboardProps = props; return createElement('p', null, 'Dashboard ready'); } },
     '@/components/tag-dashboard.module.css': { default: { loginForm: '' } },
   };
   const source = ts.transpileModule(readFileSync(new URL('../app/tag-login/page.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const page = {} as { default: () => ReactElement };
-  new Function('require', 'exports', 'fetch', 'window', 'document', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', source)(
+  new Function('require', 'exports', 'fetch', 'window', 'document', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'navigator', source)(
     (name: string) => name in modules ? modules[name] : require(name), page, fetcher,
     { location: { search: '' } },
     { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} },
-    () => 1, () => {}, () => 1, () => {},
+    (callback: () => void) => { interval = callback; return 1; }, () => {}, () => 1, () => {}, { onLine: true },
   );
   return {
     render() { cursor = 0; return renderToStaticMarkup(page.default()); },
     mount() { effect!(); },
+    poll() { interval!(); },
+    props() { return dashboardProps!; },
   };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -118,4 +122,36 @@ test('installed app launch and old login shortcuts resume Tag sessions without g
   assert.equal((await request('/login')).headers.get('location'), 'https://example.test/');
   salesperson = true; admin = false;
   assert.equal((await request('/')).headers.get('location'), 'https://example.test/crm/today');
+});
+
+
+test('background sync stays quiet, coalesces requests and preserves the dashboard on failure', async (t) => {
+  let now = 100_000;
+  t.mock.method(Date, 'now', () => now);
+  let calls = 0;
+  let finish!: (response: Response) => void;
+  const p = portal(async () => {
+    calls++;
+    if (calls === 1) return Response.json({ monitoring: {}, tables: {} });
+    return new Promise<Response>(resolve => { finish = resolve; });
+  });
+  p.render(); p.mount(); await tick(); p.render();
+  assert.equal(p.props().busy, false);
+  p.poll(); assert.equal(calls, 1, 'recently checked data must not reload');
+  now += 61_000;
+  p.poll(); p.render();
+  assert.equal(calls, 2);
+  assert.equal(p.props().busy, false, 'background requests must not disable controls');
+  p.poll(); assert.equal(calls, 2, 'only one sync request at a time');
+  finish(Response.json({ error: 'Unavailable' }, { status: 503 })); await tick();
+  assert.match(p.render(), /Dashboard ready/);
+});
+
+test('signed-out users are never polled back into a loading screen', async () => {
+  let calls = 0;
+  const p = portal(async () => { calls++; return Response.json({}, { status: 401 }); });
+  p.render(); p.mount(); await tick();
+  p.poll(); await tick();
+  assert.equal(calls, 1);
+  assert.match(p.render(), /Workshop Tag Login/);
 });

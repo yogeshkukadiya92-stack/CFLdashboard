@@ -6,7 +6,10 @@ export function isAgeField(field: { label: string }) {
 
 export function normalizeAgeField(field: BuilderField): BuilderField {
   if (!isAgeField(field)) return field;
-  return { ...field, type: "number", role: undefined, options: undefined, allowOther: false };
+  const normalized: BuilderField = { ...field, type: "number", role: undefined };
+  delete normalized.options;
+  delete normalized.allowOther;
+  return normalized;
 }
 
 /** Repairs legacy forms where a renamed core contact field kept its old type/role. */

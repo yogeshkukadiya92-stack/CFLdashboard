@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { hasInvalidBirthdateAnswer } from "../lib/birthdate.ts";
 import { attendanceWindow } from "../lib/attendance-window.ts";
 
 // Execute the real route with controlled storage and Next's after-response queue.
@@ -32,6 +33,7 @@ function harness() {
   };
   const modules: Record<string, unknown> = {
     "@/lib/db": db,
+    "@/lib/birthdate": { hasInvalidBirthdateAnswer },
     "@/lib/attendance-window": { attendanceWindow },
     "@/lib/registration-confirmation": {},
     "@/lib/registration-jobs": {},
@@ -122,4 +124,13 @@ test("promotion delegates provider calls to the durable worker outside the row l
   const promotion = source.slice(source.indexOf("async function promoteAttendanceWaitingRegistrations"), source.indexOf("async function runAttendanceWorkflows"));
   assert.doesNotMatch(promotion, /await syncConfirmedRegistrationToMfw/);
   assert.match(promotion, /INSERT INTO cfl_registration_jobs/);
+});
+
+
+test("invalid birthdate answers are rejected before saving attendance", async () => {
+  const h = harness();
+  const response = await h.route.POST(h.request({ answers: { Birthdate: "2099-01-01" } }));
+  assert.equal(response.status, 400);
+  assert.deepEqual(h.events, []);
+  assert.equal(h.pending.length, 0);
 });

@@ -7,6 +7,7 @@ import { reconcileSalesPeople } from "./sales-person-reconciliation.ts";
 type State = Parameters<typeof tagView>[0] & { salesTeamUsers: SalesTeamUser[] };
 const caches = new Map<string, { dataVersion: string; version: string; value: ReturnType<typeof buildDashboard> }>();
 type Dashboard = Awaited<ReturnType<typeof buildDashboard>>;
+const refreshingReports = new Map<string, Promise<Dashboard>>();
 const recent = new Map<string, { report: Dashboard; checkedAt: number; refreshing: boolean }>();
 
 // The caller must validate the live session first. Keep the previous complete
@@ -16,12 +17,18 @@ export async function readFastTagDashboard(db: Pool, tag: string, workshopId: st
   defer: (task: () => Promise<void>) => void, force = false) {
   const key = JSON.stringify([tag, workshopId ?? '']);
   const previous = recent.get(key);
-  const refresh = async () => {
-    const report = await readTagDashboard(db, tag, workshopId);
-    recent.delete(key);
-    recent.set(key, { report, checkedAt: Date.now(), refreshing: false });
-    if (recent.size > 3) recent.delete(recent.keys().next().value!);
-    return report;
+  const refresh = () => {
+    const pending = refreshingReports.get(key);
+    if (pending) return pending;
+    const task = (async () => {
+      const report = await readTagDashboard(db, tag, workshopId);
+      recent.delete(key);
+      recent.set(key, { report, checkedAt: Date.now(), refreshing: false });
+      if (recent.size > 12) recent.delete(recent.keys().next().value!);
+      return report;
+    })().finally(() => { refreshingReports.delete(key); });
+    refreshingReports.set(key, task);
+    return task;
   };
   if (!force && previous && Date.now() - previous.checkedAt < 90_000) {
     if (!previous.refreshing && Date.now() - previous.checkedAt >= 15_000) {
@@ -174,7 +181,7 @@ export async function readTagDashboard(db: Pool, tag: string, workshopId?: strin
   });
   caches.delete(key);
   caches.set(key,{dataVersion,version,value});
-  if (caches.size>3) caches.delete(caches.keys().next().value!);
+  if (caches.size>12) caches.delete(caches.keys().next().value!);
   try { return await value; }
   catch (error) { if (caches.get(key)?.value===value) caches.delete(key); throw error; }
 }

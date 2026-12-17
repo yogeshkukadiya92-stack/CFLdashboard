@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { supabaseSignup, supabasePasswordLogin } from "../lib/supabase-auth.ts";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+// Next supplies this security boundary at build time; exercise the real adapter
+// in Node without stripping the server-only guard from production code.
+const adapter = {} as typeof import("../lib/supabase-auth.ts");
+const source = ts.transpileModule(readFileSync(new URL("../lib/supabase-auth.ts", import.meta.url), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+new Function("require", "exports", source)((name: string) => {
+  assert.equal(name, "server-only");
+  return {};
+}, adapter);
+const { supabaseSignup, supabasePasswordLogin } = adapter;
 
 test("Supabase adapter requires an authenticated session, handles confirmation and sanitizes failures", async () => {
   const originalFetch = globalThis.fetch;

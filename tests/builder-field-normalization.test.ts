@@ -37,3 +37,13 @@ test("repairs Age fields that were accidentally created with the mobile type", (
     { id: "age", label: " Age ", required: true, type: "number", role: undefined }
   ]);
 });
+
+
+test("repairing a legacy Age dropdown removes irrelevant choices and other-answer settings", () => {
+  const age: BuilderField = { id: "age", label: "Age", type: "dropdown", required: false, options: ["18", "25"], allowOther: true };
+  const [repaired] = normalizeCoreFieldRequirements([age]);
+  assert.equal(repaired.type, "number");
+  assert.equal("options" in repaired, false);
+  assert.equal("allowOther" in repaired, false);
+  assert.deepEqual(age.options, ["18", "25"], "normalization must not mutate the source field");
+});

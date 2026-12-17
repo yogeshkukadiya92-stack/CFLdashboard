@@ -166,6 +166,7 @@ for (const scenario of [
     const modules: Record<string, unknown> = {
       "next/server": { NextResponse: Response },
       "@/lib/db": { getDbPool: () => ({ connect: async () => client }) },
+      "@/lib/mfw-registration": { syncConfirmedRegistrationToMfw: async () => ({ mfwSyncStatus: "pending" }) },
       "@/lib/mfw-medical": {
         medicalKey: () => "hash",
         medicalMapping: async () => ({ event: "mfw", token: "form" }),

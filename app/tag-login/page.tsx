@@ -13,12 +13,19 @@ export default function Portal() {
   const [session, setSession] = useState<"checking" | "authenticated" | "anonymous">("checking");
   const sequence = useRef(0);
   const inFlight = useRef(false);
-  async function load(method = "GET", body?: unknown, workshopId = "", fresh = false) {
+  const authenticated = useRef(false);
+  const lastChecked = useRef(0);
+  const activeRequest = useRef<AbortController | null>(null);
+  const representation = useRef("");
+  async function load(method = "GET", body?: unknown, workshopId = "", fresh = false, background = false) {
+    if (background && (inFlight.current || !authenticated.current || !navigator.onLine)) return;
+    activeRequest.current?.abort();
     const requestId = ++sequence.current;
     inFlight.current = true;
-    setBusy(true);
+    if (!background) setBusy(true);
     setError("");
     const controller = new AbortController();
+    activeRequest.current = controller;
     const timeout = setTimeout(() => controller.abort(), 30_000);
     try {
       const sample = new URLSearchParams(window.location.search).get("preview") === "sample";
@@ -38,10 +45,13 @@ export default function Portal() {
         credentials: "same-origin",
         signal: controller.signal,
       });
-      const data = await res.json();
+      const payload = await res.text();
+      const data = JSON.parse(payload);
       if (requestId !== sequence.current) return;
       if (!res.ok) {
         if (method === "GET" && res.status === 401) {
+          authenticated.current = false;
+          representation.current = "";
           setView(undefined);
           setSession("anonymous");
           return;
@@ -52,11 +62,22 @@ export default function Portal() {
         setSession("authenticated");
         return await load("GET");
       }
+      authenticated.current = method !== "DELETE";
+      lastChecked.current = Date.now();
       setSession(method === "DELETE" ? "anonymous" : "authenticated");
-      setView(method === "DELETE" ? undefined : data);
+      if (method === "DELETE") {
+        representation.current = "";
+        setView(undefined);
+      } else if (payload !== representation.current) {
+        representation.current = payload;
+        setView(data);
+      }
     } catch (e) {
       if (requestId !== sequence.current) return;
-      setError(e instanceof Error ? e.message : "Request failed");
+      setError(e instanceof Error && e.name === "AbortError"
+        ? "Connection is taking too long. Please try again."
+        : method === "POST" ? "Could not sign in. Check your username and password, then try again."
+        : "Could not update your dashboard. Check your connection and try again.");
     } finally {
       clearTimeout(timeout);
       if (requestId === sequence.current) {
@@ -67,12 +88,16 @@ export default function Portal() {
   }
   useEffect(() => {
     void load();
-    const resume = () => { if (document.visibilityState === "visible" && !inFlight.current) void load(); };
-    const timer = setInterval(resume, 15_000);
+    const resume = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastChecked.current >= 60_000)
+        void load("GET", undefined, "", false, true);
+    };
+    const timer = setInterval(resume, 60_000);
     document.addEventListener("visibilitychange", resume);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", resume);
+      activeRequest.current?.abort();
       sequence.current++;
       inFlight.current = false;
     };
@@ -84,18 +109,19 @@ export default function Portal() {
   );
   if (!view && session !== "anonymous")
     return (
-      <main className="grid min-h-screen place-items-center bg-slate-100 p-4">
+      <main className="grid min-h-[100dvh] place-items-center bg-slate-100 p-4">
         <section className={`${styles.loginForm} grid w-full max-w-md gap-5 rounded-2xl bg-white p-8 shadow-lg`} aria-busy={busy}>
           <strong className="text-emerald-700">Coach For Life</strong>
           <h1 className="text-2xl font-black">Opening your dashboard</h1>
-          <p role="status">{error ? "Could not reconnect. Please try again." : "Restoring your saved sign-in…"}</p>
+          <p role="status" className="text-sm text-slate-600">{error ? "Could not reconnect. Please try again." : "Restoring your saved sign-in…"}</p>
+          {!error && <div className="h-1 overflow-hidden rounded bg-emerald-100" aria-hidden="true"><div className="h-full w-1/2 animate-pulse rounded bg-emerald-600" /></div>}
           {error && <button className={button} disabled={busy} onClick={() => void load()}>Try again</button>}
         </section>
       </main>
     );
   if (!view)
     return (
-      <main className="grid min-h-screen place-items-center bg-slate-100 p-4">
+      <main className="grid min-h-[100dvh] place-items-center bg-slate-100 p-4">
         <form
           className={`${styles.loginForm} grid w-full max-w-md gap-5 rounded-2xl bg-white p-8 shadow-lg`}
           onSubmit={(e) => {
