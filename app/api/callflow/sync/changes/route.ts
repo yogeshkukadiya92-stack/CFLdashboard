@@ -1,6 +1,6 @@
 import { importedCallHistory } from "@/lib/imported-call-history";
 import { centralChanges } from "@/lib/central-app-sync";
-import { ownsAttendanceLead } from "@/lib/callflow-attendance";
+import { callFlowLeadScope } from "@/lib/callflow-lead-scope";
 import { NextRequest, NextResponse } from "next/server";
 import { readCallFlowBearer } from "@/lib/callflow-auth";
 import { callFlowDispositions, callFlowStages, leadToCallFlow } from "@/lib/callflow-connector";
@@ -23,8 +23,7 @@ export async function GET(request: NextRequest) {
   const assignee = person?.name || user.name;
   const cursor = Number(Buffer.from(request.nextUrl.searchParams.get("cursor") || "MA", "base64url").toString("utf8")) || 0;
   const now = Date.now();
-  const assignedLeads = (state.leads as Lead[]).filter((lead) => ownsAttendanceLead(lead, identity.salesPersonId, assignee));
-  const removedLeads = (state.leads as Lead[]).filter(lead => !ownsAttendanceLead(lead, identity.salesPersonId, assignee) && lead.previousSalesPersonIds?.includes(identity.salesPersonId));
+  const { assignedLeads, deletedLeadIds, deletedFollowUpIds } = callFlowLeadScope(state.leads as Lead[], identity.salesPersonId, assignee);
   const phoneCounts = (state.leads as Lead[]).reduce((counts, lead) => { const phone = lead.mobile.replace(/\D/g, "").slice(-10); if (phone) counts.set(phone, (counts.get(phone) || 0) + 1); return counts; }, new Map<string, number>());
   const leads = assignedLeads.map((lead) => { const phone = lead.mobile.replace(/\D/g, "").slice(-10); return leadToCallFlow(lead, identity.userId, phoneCounts.get(phone) || 1); }).filter((lead) => lead.updatedAt > cursor);
   const content = (state.integrations.callFlowContent || {}) as { announcements?: unknown[]; scripts?: unknown[]; updatedAt?: string };
@@ -58,5 +57,5 @@ export async function GET(request: NextRequest) {
     .filter((item) => item.type === "note" && item.message)
     .map((item) => ({ id: item.id, leadId: lead.id, callId: null, body: item.message, createdAt: Date.parse(item.createdAt) || now, createdBy: item.createdBy || "CallFlow", deviceId: "cfl-dashboard" })));
   const allNotes = [...notes, ...leadNotes];
-  return NextResponse.json({ leads, calls, callEvents: [], notes: allNotes, followUps, leadStages: callFlowStages.map(([id, name], sortOrder) => ({ id, code: id.toUpperCase(), name, sortOrder, active: true })), dispositions: callFlowDispositions.map(([id, code, name, requiresNote, requiresFollowUp, targetStageId], sortOrder) => ({ id, code, name, icon: null, sortOrder, active: true, requiresNote, requiresFollowUp, targetStageId })), appConfiguration, deletedLeadIds: removedLeads.map(lead => lead.id), deletedFollowUpIds: removedLeads.flatMap(lead => (lead.followUps || []).map(item => item.id)), nextCursor: Buffer.from(String(now)).toString("base64url"), serverTimestamp: new Date(now).toISOString() });
+  return NextResponse.json({ leads, calls, callEvents: [], notes: allNotes, followUps, leadStages: callFlowStages.map(([id, name], sortOrder) => ({ id, code: id.toUpperCase(), name, sortOrder, active: true })), dispositions: callFlowDispositions.map(([id, code, name, requiresNote, requiresFollowUp, targetStageId], sortOrder) => ({ id, code, name, icon: null, sortOrder, active: true, requiresNote, requiresFollowUp, targetStageId })), appConfiguration, deletedLeadIds, deletedFollowUpIds, nextCursor: Buffer.from(String(now)).toString("base64url"), serverTimestamp: new Date(now).toISOString() });
 }
