@@ -30,3 +30,16 @@ export async function writeTagSnapshot<T>(key: string, snapshot: { value: T; che
   const entries = await Promise.all(files.filter(name => name.endsWith(".json")).map(async name => ({ name, modified: (await stat(join(root, name)).catch(() => ({ mtimeMs: 0 }))).mtimeMs })));
   for (const entry of entries.sort((a, b) => b.modified - a.modified).slice(12)) await unlink(join(root, entry.name)).catch(() => {});
 }
+
+// One producer per minute across all workers; old claims are safe to discard.
+export async function claimTagWarmSlot(root = directory()) {
+  const minute = Math.floor(Date.now() / 60_000);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  try { await writeFile(join(root, `.warm-${minute}.lock`), "", { flag: "wx", mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
+  for (const name of await readdir(root)) {
+    const match = /^\.warm-(\d+)\.lock$/.exec(name);
+    if (match && Number(match[1]) < minute - 1) await unlink(join(root, name)).catch(() => {});
+  }
+  return true;
+}

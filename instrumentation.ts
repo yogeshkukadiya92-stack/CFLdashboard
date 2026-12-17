@@ -21,5 +21,7 @@ export async function register() {
     startRegistrationWorker();
     const { startAttendanceThankYouWorker } = await import("./lib/attendance-thank-you");
     startAttendanceThankYouWorker();
+    const { startTagDashboardWarmer } = await import("./lib/tag-dashboard-warmer");
+    startTagDashboardWarmer();
   }
 }

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readTagSnapshot, writeTagSnapshot, tagSnapshotMaxAge } from '../lib/tag-report-snapshot.ts';
+import { readTagSnapshot, writeTagSnapshot, tagSnapshotMaxAge, claimTagWarmSlot } from '../lib/tag-report-snapshot.ts';
 
 test('worker snapshots preserve complete reports, expire and isolate scopes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cfl-tag-snapshot-'));
@@ -32,5 +32,19 @@ test('atomic worker snapshots leave no temporary files and keep at most twelve r
     const files = await readdir(root);
     assert.equal(files.length, 12);
     for (const file of files) assert.ok(JSON.parse(await readFile(join(root, file), 'utf8')).value);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test('only one worker claims each minute and stale claims are bounded', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'cfl-tag-warm-'));
+  let now = 1_800_000;
+  t.mock.method(Date, 'now', () => now);
+  try {
+    const claims = await Promise.all(Array.from({ length: 8 }, () => claimTagWarmSlot(root)));
+    assert.equal(claims.filter(Boolean).length, 1);
+    now += 180_000;
+    assert.equal(await claimTagWarmSlot(root), true);
+    assert.equal((await readdir(root)).length, 1);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

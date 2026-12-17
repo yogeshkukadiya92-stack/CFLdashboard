@@ -73,6 +73,11 @@ and database connections. More workers do not eliminate queues or database
 contention. This setup does not protect against failure of the physical server.
 Existing process-local login attempt limits remain per worker, not global.
 
+Tag reports are prepared at startup and once per minute by one worker, with up to
+12 tag scopes. Workers share private snapshots that expire after 90 seconds; every
+request still checks the live session. Set `TAG_DASHBOARD_WARMER_ENABLED=false`
+to disable scheduled preparation while retaining normal on-demand reads.
+
 ## Read-only MCP for ChatGPT and other compatible apps
 
 The optional `/api/mcp` endpoint is disabled by default. It exposes only approved
