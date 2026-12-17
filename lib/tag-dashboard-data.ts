@@ -1,3 +1,4 @@
+import { readTagSnapshot, writeTagSnapshot, tagSnapshotMaxAge } from "./tag-report-snapshot.ts";
 import type { Pool } from "pg";
 import type { SalesTeamUser } from "./types";
 import { tagScope, tagView } from "./tag-view.ts";
@@ -16,26 +17,39 @@ const recent = new Map<string, { report: Dashboard; checkedAt: number; refreshin
 export async function readFastTagDashboard(db: Pool, tag: string, workshopId: string | undefined,
   defer: (task: () => Promise<void>) => void, force = false) {
   const key = JSON.stringify([tag, workshopId ?? '']);
-  const previous = recent.get(key);
+  let previous = recent.get(key);
+  if (!force && process.env.NODE_ENV === "production" && (!previous || Date.now() - previous.checkedAt >= tagSnapshotMaxAge)) {
+    const snapshot = await readTagSnapshot<Dashboard>(key);
+    if (snapshot?.value?.monitoring && Array.isArray(snapshot.value.monitoring.leads) && snapshot.value.tables) {
+      previous = { report: snapshot.value, checkedAt: snapshot.checkedAt, refreshing: false };
+      recent.set(key, previous);
+      if (recent.size > 12) recent.delete(recent.keys().next().value!);
+    }
+  }
   const refresh = () => {
     const pending = refreshingReports.get(key);
     if (pending) return pending;
     const task = (async () => {
       const report = await readTagDashboard(db, tag, workshopId);
       recent.delete(key);
-      recent.set(key, { report, checkedAt: Date.now(), refreshing: false });
+      const checkedAt = Date.now();
+      recent.set(key, { report, checkedAt, refreshing: false });
+      if (process.env.NODE_ENV === "production") defer(async () => {
+        await writeTagSnapshot(key, { value: report, checkedAt }).catch(() => {});
+      });
       if (recent.size > 12) recent.delete(recent.keys().next().value!);
       return report;
     })().finally(() => { refreshingReports.delete(key); });
     refreshingReports.set(key, task);
     return task;
   };
-  if (!force && previous && Date.now() - previous.checkedAt < 90_000) {
-    if (!previous.refreshing && Date.now() - previous.checkedAt >= 15_000) {
-      previous.refreshing = true;
+  if (!force && previous && Date.now() - previous.checkedAt < tagSnapshotMaxAge) {
+    const entry = previous;
+    if (!entry.refreshing && Date.now() - entry.checkedAt >= 15_000) {
+      entry.refreshing = true;
       defer(async () => {
         try { await refresh(); }
-        catch { previous.refreshing = false; }
+        catch { entry.refreshing = false; }
       });
     }
     return previous.report;

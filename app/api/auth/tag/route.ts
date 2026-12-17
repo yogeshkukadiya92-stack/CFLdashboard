@@ -5,7 +5,6 @@ import { tagDb, reply } from "@/lib/tag-db";
 import { AUTH_COOKIE_NAME } from "@/lib/auth";
 import { SALES_SESSION_COOKIE } from "@/lib/sales-session";
 import { readFastTagDashboard } from "@/lib/tag-dashboard-data";
-import { packTagDashboard } from "@/lib/tag-dashboard-wire";
 import { prepareDashboardJson } from "@/lib/dashboard-response";
 
 import { createTagSession, readTagSession, deleteTagSession, tagSessionCookieOptions } from "@/lib/tag-session";
@@ -82,7 +81,7 @@ async function handle(req: NextRequest) {
     const kind = req.nextUrl.searchParams.get("transport") === "compact" ? "compact" : "plain";
     if (!representation[kind]) {
       const data = { ...user, ...view };
-      representation[kind] = prepareDashboardJson(kind === "compact" ? packTagDashboard(data) : data);
+      representation[kind] = prepareDashboardJson(data, { compress: kind === "compact" });
     }
     const payload = representation[kind]!(req);
     payload.headers.set("Server-Timing", `auth;dur=${(authorized - started).toFixed(1)}, report;dur=${(reported - authorized).toFixed(1)}, json;dur=${(performance.now() - reported).toFixed(1)}`);

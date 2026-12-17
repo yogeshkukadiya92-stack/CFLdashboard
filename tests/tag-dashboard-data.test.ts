@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { brotliDecompressSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { packTagDashboard } from '../lib/tag-dashboard-wire.ts';
@@ -82,7 +83,7 @@ test('conditional responses still authorize first and renew the persistent cooki
   const cached=await route.GET(request(first.headers.get('etag')!)); assert.equal(cached.status,304);
   assert.match(cached.headers.get('set-cookie')!,/HttpOnly/);
   const compact=await route.GET(request('',true));
-  assert.equal((await compact.json()).format,'cfl-tag/1');
+  assert.equal((await compact.json()).tag,'LP');
   assert.equal((await route.GET(request(compact.headers.get('etag')!,true))).status,304);
   allowed=false; const denied=await route.GET(request(first.headers.get('etag')!));
   assert.equal(denied.status,401); assert.equal(reads,4,'revoked sessions must not access the cache');
@@ -181,4 +182,23 @@ test('prepared dashboard responses serialize once and keep per-request headers i
   assert.equal(again.headers.get('Server-Timing'), null);
   assert.equal(await again.text(), '{"value":"unchanged"}');
   assert.equal(respond(new Request('https://example.test', { headers: { 'If-None-Match': first.headers.get('etag')! } })).status, 304);
+});
+
+
+test('prepared compact responses use cached HTTP Brotli and revalidate without resending a body', async () => {
+  const value = { rows: Array.from({ length: 1000 }, (_, i) => ({ name: `Participant ${i}`, status: 'Unassigned' })) };
+  const respond = prepareDashboardJson(value, { compress: true });
+  const request = new Request('https://example.test', { headers: { 'Accept-Encoding': 'gzip, br' } });
+  const response = respond(request);
+  assert.equal(response.headers.get('content-encoding'), 'br');
+  assert.equal(response.headers.get('vary'), 'Cookie, Accept-Encoding');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.deepEqual(JSON.parse(brotliDecompressSync(bytes).toString()), value);
+  assert.ok(bytes.length < JSON.stringify(value).length / 4);
+  const again = respond(new Request(request, { headers: { 'If-None-Match': response.headers.get('etag')!, 'Accept-Encoding': 'br' } }));
+  assert.equal(again.status, 304);
+  assert.equal(await again.text(), '');
+  const excluded = respond(new Request(request, { headers: { 'Accept-Encoding': 'gzip, br;q=0' } }));
+  assert.equal(excluded.headers.get('content-encoding'), null);
+  assert.deepEqual(await excluded.json(), value);
 });
