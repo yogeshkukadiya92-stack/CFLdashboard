@@ -1,4 +1,5 @@
 import { applyCentralSync } from "@/lib/central-app-sync";
+import { ownsAttendanceLead } from "@/lib/callflow-attendance";
 import { NextRequest, NextResponse } from "next/server";
 import { readCallFlowBearer } from "@/lib/callflow-auth";
 import { applyCallFlowEvent, normalizedCallPhone, parseEventPayload, type CallFlowCallRecord, type CallFlowEvent } from "@/lib/callflow-connector";
@@ -34,7 +35,7 @@ export async function POST(request: NextRequest) {
       if (processed.has(event.eventUuid)) { acceptedEventIds.push(event.eventUuid); continue; }
       const payload = parseEventPayload(event);
       let leadId = event.entityType === "LEAD" ? event.entityId : String(payload.leadId || "");
-      let index = leads.findIndex((lead) => lead.id === leadId && (lead.assignedTo === assignee || lead.assignedSalesPersonId === identity.salesPersonId));
+      let index = leads.findIndex((lead) => lead.id === leadId && ownsAttendanceLead(lead, identity.salesPersonId, assignee));
       if (event.entityType === "CALL" && payload.endedAt) {
         // A system call-log entry can arrive without a lead id. Link it by normalized
         // phone number, preferring the caller's assigned copy when duplicates exist.
@@ -42,7 +43,7 @@ export async function POST(request: NextRequest) {
         const phoneMatches = callPhone
           ? leads.map((lead, leadIndex) => ({ lead, leadIndex })).filter(({ lead }) => normalizedCallPhone(lead.mobile) === callPhone)
           : [];
-        const matched = phoneMatches.find(({ lead }) => lead.assignedTo === assignee || lead.assignedSalesPersonId === identity.salesPersonId);
+        const matched = phoneMatches.find(({ lead }) => ownsAttendanceLead(lead, identity.salesPersonId, assignee));
         if (matched) { index = matched.leadIndex; leadId = matched.lead.id; }
       }
       if (index < 0 && event.entityType === "CALL" && payload.endedAt && !leadId) {
