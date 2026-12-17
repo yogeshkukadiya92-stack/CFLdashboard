@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { beginPersistenceTransaction, getPoolMax, isMissingPersistenceTableError, reserveRegistrationNumber } from "./db.ts";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { beginPersistenceTransaction, getPoolMax, isMissingPersistenceTableError } from "./db.ts";
 
 test("database pool limits default to a bounded four-worker budget and reject invalid settings", () => {
   for (const name of ["DB_POOL_MAX", "REGISTRATION_DB_POOL_MAX"] as const) {
@@ -79,17 +81,34 @@ test("registration transactions initialize once when app_state is missing", asyn
   assert.deepEqual(result.rows, [{ registrations: [] }]);
 });
 
-test("registration numbers are reserved atomically and keep the public format", async () => {
-  let query = "";
-  const client = {
-    async query(sql: string) {
-      query = sql;
-      return { rows: [{ value: "724" }] };
-    }
+test("registration number blocks use an independent committed pool and remain unique under concurrency", async () => {
+  const queries: string[] = [];
+  let counter = 624;
+  class Pool {
+    on() {}
+    async query(sql: string) { queries.push(sql); counter += 100; return { rows: [{ value: String(counter) }] }; }
+  }
+  const modules: Record<string, unknown> = {
+    pg: { Pool }, "./lead-owner-merge.ts": {}, "./phone-number.ts": {}, "./sales-person-reconciliation.ts": {},
   };
-
-  assert.equal(await reserveRegistrationNumber(client as never), "REG-0724");
-  assert.match(query, /ON CONFLICT \(scope\) DO UPDATE/);
-  assert.match(query, /cfl_registration_counters\.value \+ 1/);
-  assert.doesNotMatch(query, /cfl_registration_records/);
+  const source = ts.transpileModule(readFileSync(new URL("./db.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const database = {} as { reserveRegistrationNumber: (client: unknown) => Promise<string> };
+  new Function("require", "exports", "process", source)((name: string) => {
+    assert.ok(name in modules, `Unexpected dependency: ${name}`);
+    return modules[name];
+  }, database, { env: { DATABASE_URL: "postgres://test.invalid/number-test" } });
+  const transaction = { query() { throw new Error("Numbers must survive a caller transaction rollback"); } };
+  const first = await database.reserveRegistrationNumber(transaction);
+  assert.equal(first, "REG-0625");
+  const remaining = await Promise.all(Array.from({ length: 205 }, () => database.reserveRegistrationNumber(transaction)));
+  assert.equal(new Set([first, ...remaining]).size, 206);
+  assert.equal(remaining.at(-1), "REG-0830");
+  assert.equal(queries.length, 3, "concurrent callers share each durable 100-number reservation");
+  for (const sql of queries) {
+    assert.match(sql, /ON CONFLICT\s*\(scope\) DO UPDATE/);
+    assert.match(sql, /cfl_registration_counters\.value\s*\+\s*100/);
+    assert.doesNotMatch(sql, /cfl_registration_records/);
+  }
 });

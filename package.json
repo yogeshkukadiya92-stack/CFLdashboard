@@ -10,7 +10,7 @@
     "start": "node scripts/start-server.mjs",
     "typecheck": "tsc --noEmit",
     "test:mobile": "node scripts/test-mobile.mjs",
-    "test:crm": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:crm": "node --experimental-strip-types --test tests/*.test.ts lib/*.test.ts",
     "test:mcp": "node --experimental-strip-types --test tests/mcp.test.ts tests/mcp-oauth.test.ts"
   },
   "dependencies": {
