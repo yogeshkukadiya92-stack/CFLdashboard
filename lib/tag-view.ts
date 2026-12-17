@@ -122,6 +122,7 @@ export function tagView(state: State, tag: string, workshopId?: string, options?
     City: r.city,
     Workshop: names.get(r.workshopId),
   }));
+  const scopedLeadIds = new Set(leads.map((lead) => lead.id));
   const assignments = [
     ...leads.map((l) => ({
       Name: l.name, Mobile: l.mobile, Workshop: l.interest,
@@ -129,7 +130,7 @@ export function tagView(state: State, tag: string, workshopId?: string, options?
       Date: l.activities?.filter((a) => a.type === "assignment").map((a) => a.createdAt).sort().at(-1) || "",
       Registered: l.createdAt, Next: l.nextFollowUp,
     })),
-    ...registrations.filter((r) => !leads.some((l) => l.id === r.crmLeadId)).map((r) => ({
+    ...registrations.filter((r) => !scopedLeadIds.has(r.crmLeadId || "")).map((r) => ({
       Name: r.fullName, Mobile: r.mobile, Workshop: names.get(r.workshopId),
       Owner: r.crmSalesPersonName || r.assignedTo || "Unassigned",
       Stage: r.crmAssignmentStatus || "Pending", Date: "", Registered: r.createdAt, Next: "",

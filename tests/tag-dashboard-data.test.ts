@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { packTagDashboard } from '../lib/tag-dashboard-wire.ts';
 import ts from 'typescript';
 import type { Pool } from 'pg';
 import { readTagDashboard, readFastTagDashboard, importedCallsQuery, backupNotesQuery } from '../lib/tag-dashboard-data.ts';
 import { tagView, tagScope } from '../lib/tag-view.ts';
-import { dashboardJson } from '../lib/dashboard-response.ts';
+import { dashboardJson, prepareDashboardJson } from '../lib/dashboard-response.ts';
 
 function fixture(tag: string) {
   const state = {workshops:[{id:'w',name:'Visible',tag},{id:'private',name:'Hidden',tag:'OTHER'}],leads:[{id:'one',name:'Sample',interest:'Visible',assignedTo:'Owner',createdAt:'2026-12-01T00:00:00Z'},{id:'secret',name:'PRIVATE',interest:'Hidden'}],registrations:[],forms:[],salesPeople:[],salesTeamUsers:[],attendanceSessions:[],attendanceEntries:[]};
@@ -68,19 +69,23 @@ test('conditional responses still authorize first and renew the persistent cooki
     '@/lib/tag-db':{tagDb:async()=>({}),reply:(body:unknown,status=200)=>new ResponseWithCookies(JSON.stringify(body),{status})},
     '@/lib/auth':{},'@/lib/sales-session':{},
     '@/lib/tag-dashboard-data':{readFastTagDashboard:async()=>{reads++;return {monitoring:{leads:[]},tables:{}};}},
-    '@/lib/dashboard-response':{dashboardJson},
+    '@/lib/dashboard-response':{dashboardJson,prepareDashboardJson},
+    '@/lib/tag-dashboard-wire':{packTagDashboard},
     '@/lib/tag-session':{readTagSession:async()=>allowed?{username:'sample',tag:'LP'}:undefined,tagSessionCookieOptions:{}},
   };
   const route={} as {GET:(req:Request)=>Promise<Response>};
   const require=createRequire(import.meta.url);
   const source=ts.transpileModule(readFileSync(new URL('../app/api/auth/tag/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   new Function('require','exports',source)((name:string)=>name in modules?modules[name]:require(name),route);
-  function request(etag='') {return Object.assign(new Request('https://example.test/api/auth/tag',{headers:etag?{'If-None-Match':etag}:{}}),{cookies:{get:()=>({value:'fixture-token'})},nextUrl:new URL('https://example.test/api/auth/tag')});}
+  function request(etag='',compact=false) {const url='https://example.test/api/auth/tag'+(compact?'?transport=compact':'');return Object.assign(new Request(url,{headers:etag?{'If-None-Match':etag}:{}}),{cookies:{get:()=>({value:'fixture-token'})},nextUrl:new URL(url)});}
   const first=await route.GET(request()); assert.equal(first.status,200);
   const cached=await route.GET(request(first.headers.get('etag')!)); assert.equal(cached.status,304);
   assert.match(cached.headers.get('set-cookie')!,/HttpOnly/);
+  const compact=await route.GET(request('',true));
+  assert.equal((await compact.json()).format,'cfl-tag/1');
+  assert.equal((await route.GET(request(compact.headers.get('etag')!,true))).status,304);
   allowed=false; const denied=await route.GET(request(first.headers.get('etag')!));
-  assert.equal(denied.status,401); assert.equal(reads,2,'revoked sessions must not access the cache');
+  assert.equal(denied.status,401); assert.equal(reads,4,'revoked sessions must not access the cache');
 });
 
 test('reused selection retains backed-up notes and cannot cross tag or workshop boundaries',()=>{
@@ -163,4 +168,17 @@ test('frequent writes cannot block reopening; deferred refresh publishes new not
   now+=91_000; f.changeCalls();
   const expired=await readFastTagDashboard(f.db,'FAST-REOPEN',undefined,defer);
   assert.equal(expired.tables['Call notes'].length,4,'expired snapshots must await fresh data');
+});
+
+
+test('prepared dashboard responses serialize once and keep per-request headers isolated', async () => {
+  let reads = 0;
+  const respond = prepareDashboardJson({ get value() { reads++; return 'unchanged'; } });
+  const first = respond(new Request('https://example.test'));
+  first.headers.set('Server-Timing', 'auth;dur=10');
+  const again = respond(new Request('https://example.test'));
+  assert.equal(reads, 1);
+  assert.equal(again.headers.get('Server-Timing'), null);
+  assert.equal(await again.text(), '{"value":"unchanged"}');
+  assert.equal(respond(new Request('https://example.test', { headers: { 'If-None-Match': first.headers.get('etag')! } })).status, 304);
 });

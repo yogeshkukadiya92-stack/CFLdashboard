@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { packTagDashboard } from "@/lib/tag-dashboard-wire";
 import { tagView } from "@/lib/tag-view";
 
 // Synthetic preview data only. This endpoint never connects to a database.
@@ -56,9 +57,10 @@ export function GET(request: NextRequest) {
     attendanceEntries: leads.slice(0, 18).map((l, i) => ({ attendeeName: l.name, mobile: l.mobile, workshopId: workshops[Math.floor(i / 8)].id, sessionId: `sample-session-${Math.floor(i / 8)}`, status: i % 4 ? "checked_in" : "absent", submittedAt: "2026-12-16T10:05:00+05:30" })),
   } as unknown as Parameters<typeof tagView>[0];
   const view = tagView(state, "LP", request.nextUrl.searchParams.get("workshopId") || undefined);
-  return NextResponse.json({ tag: "LP", username: "Local sample preview", sample: true, monitoring: view.monitoring,
+  const payload = { tag: "LP", username: "Local sample preview", sample: true, monitoring: view.monitoring,
     tables: { ...view.tables, "Sales sessions": view.leadIds.slice(0, 4).map((id) => {
       const lead = leads.find((l) => l.id === id)!;
       return { Name: lead.name, Owner: lead.assignedTo, Date: "2026-12-17", Time: "11:00", Status: "Scheduled" };
-    }) } }, { headers: { "Cache-Control": "no-store" } });
+    }) } };
+  return NextResponse.json(request.nextUrl.searchParams.get("transport") === "compact" ? packTagDashboard(payload) : payload, { headers: { "Cache-Control": "no-store" } });
 }

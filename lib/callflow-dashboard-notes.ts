@@ -34,13 +34,19 @@ export function dashboardBackupNotes(records: BackedUpNote[], leadIds: string[],
 }
 
 export function withDashboardNotes(leads: Lead[], notes: DashboardNote[]): Lead[] {
+  const byLead = new Map<string, LeadActivity[]>();
+  for (const note of notes) {
+    const group = byLead.get(note.leadId);
+    if (group) group.push(note.activity);
+    else byLead.set(note.leadId, [note.activity]);
+  }
   return leads.map((lead) => {
     const activities = [...(lead.activities ?? [])];
-    for (const note of notes) {
-      if (note.leadId !== lead.id) continue;
-      const a = note.activity;
-      if (activities.some((existing) => existing.id === a.id)) continue;
-      activities.push(a);
+    const ids = new Set(activities.map((activity) => activity.id));
+    for (const activity of byLead.get(lead.id) ?? []) {
+      if (ids.has(activity.id)) continue;
+      activities.push(activity);
+      ids.add(activity.id);
     }
     return { ...lead, activities };
   });

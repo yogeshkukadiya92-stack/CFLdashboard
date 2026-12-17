@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement, type ReactElement } from 'react';
+import { unpackTagDashboard } from "../lib/tag-dashboard-wire.ts";
 import ts from 'typescript';
 
 // Execute the actual page with controlled hooks/network: a reopened tab has
@@ -30,6 +31,7 @@ function portal(fetcher: typeof fetch) {
   };
   const modules: Record<string, unknown> = {
     react,
+    "@/lib/tag-dashboard-wire": { unpackTagDashboard },
     '@/components/tag-dashboard': { TagDashboard: (props: typeof dashboardProps) => { dashboardProps = props; return createElement('p', null, 'Dashboard ready'); } },
     '@/components/tag-dashboard.module.css': { default: { loginForm: '' } },
   };

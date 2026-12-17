@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { TagDashboard, type TagDashboardView } from "@/components/tag-dashboard";
+import { unpackTagDashboard } from "@/lib/tag-dashboard-wire";
 import styles from "@/components/tag-dashboard.module.css";
 const url = "/api/auth/tag";
 const input = "rounded-lg border border-slate-300 p-3 text-sm w-full";
@@ -35,6 +36,7 @@ export default function Portal() {
       }
       const endpoint = sample ? url + "/sample" : url;
       const query = new URLSearchParams();
+      if (method === "GET") query.set("transport", "compact");
       if (workshopId) query.set("workshopId", workshopId);
       if (fresh) query.set("fresh", "1");
       const res = await fetch(endpoint + (query.size ? "?" + query : ""), {
@@ -46,7 +48,7 @@ export default function Portal() {
         signal: controller.signal,
       });
       const payload = await res.text();
-      const data = JSON.parse(payload);
+      const data = unpackTagDashboard(JSON.parse(payload)) as TagDashboardView & { error?: string };
       if (requestId !== sequence.current) return;
       if (!res.ok) {
         if (method === "GET" && res.status === 401) {
