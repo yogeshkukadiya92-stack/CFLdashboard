@@ -215,7 +215,7 @@ function validIso(value: unknown) {
 }
 
 function isLeadStage(value: unknown): value is LeadStage {
-  return ["New Leads", "Contacted", "Qualified", "Proposal", "Won", "Lost"].includes(String(value));
+  return ["New Leads", "Contacted", "Not Contacted but Msg Sent", "Qualified", "Proposal", "Won", "Lost"].includes(String(value));
 }
 
 function legacyStage(value: unknown): LeadStage {

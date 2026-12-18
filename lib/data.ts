@@ -15,6 +15,7 @@ import type {
 export const pipelineStages: LeadStage[] = [
   "New Leads",
   "Contacted",
+  "Not Contacted but Msg Sent",
   "Qualified",
   "Proposal",
   "Won"

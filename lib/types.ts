@@ -15,6 +15,7 @@ export type ModuleKey =
 export type LeadStage =
   | "New Leads"
   | "Contacted"
+  | "Not Contacted but Msg Sent"
   | "Qualified"
   | "Proposal"
   | "Won"
