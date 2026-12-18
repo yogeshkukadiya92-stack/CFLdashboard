@@ -41,3 +41,34 @@ test('large unfiltered overview renders without thousands of locale formatter al
     assert.ok(formats<100,`formatted ${formats} dates with no date filter`);
   } finally { Intl.DateTimeFormat=Original; }
 });
+
+test('multiple workshop selections combine leads and filter activity and admin records', () => {
+  const require = createRequire(import.meta.url);
+  const source = readFileSync(new URL('../components/tag-dashboard.tsx', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
+  const react = require('react');
+  const workshops = ['a', 'b', 'c'].map(id => ({ 'Workshop ID': id, Workshop: `Workshop ${id}` }));
+  const leads = ['a', 'b', 'c'].map(id => ({ id, leadId: id, name: `Participant ${id}`, owner: 'Owner', workshopId: id, workshop: `Workshop ${id}`, createdAt: '2026-12-01T00:00:00Z', deadline: '2026-12-02T00:00:00Z', contact: 'Pending', sla: 'Overdue', status: 'First call pending', closed: false, advice: [], missingNextAction: true }));
+  const view = { tag: 'LP', username: 'sample', monitoring: { generatedAt: '2026-12-16T00:00:00Z', leads, statuses: [] }, tables: { Workshops: workshops, Registrations: leads.map(l => ({ Name: l.name, Workshop: l.workshop })), 'Call notes': leads.map(l => ({ Name: l.name, Owner: 'Owner', 'Lead ID': l.id, Type: 'Note', Message: `Activity ${l.id}` })) } };
+  for (const section of ['Leads', 'Call notes', 'More records', 'Workshops']) {
+    let stateIndex = 0;
+    const modules: Record<string, unknown> = {
+      react: { ...react, useState: (initial: unknown) => { const index = stateIndex++; return react.useState(index === 0 ? section : index === 3 ? ['a', 'b'] : initial); } },
+      '@/lib/tag-call-report': { tagContactStats },
+      './tag-dashboard.module.css': { __esModule: true, default: {} },
+      './tag-dashboard-filters': { TagDashboardFilters: () => null },
+    };
+    const component = {} as { TagDashboard: typeof import('../components/tag-dashboard').TagDashboard };
+    new Function('require', 'exports', compiled)((name: string) => name in modules ? modules[name] : require(name), component);
+    const html = renderToString(createElement(component.TagDashboard, { view: view as unknown as Parameters<typeof component.TagDashboard>[0]['view'], busy: false, error: '', onRefresh: () => {}, onLogout: () => {} }));
+    if (section === 'Workshops') {
+      assert.match(html, /Workshop a/);
+      assert.match(html, /Workshop b/);
+      assert.doesNotMatch(html, /Workshop c/);
+    } else {
+      assert.match(html, /Participant a/);
+      assert.match(html, /Participant b/);
+      assert.doesNotMatch(html, /Participant c/);
+    }
+  }
+});
