@@ -11,7 +11,7 @@ import { hydrateLiveState, readLocalArray, saveLiveState } from "@/lib/live-stat
 import { buildRegistrationUrl, normalizeBaseUrl } from "@/lib/registration-url";
 import { publicFormSlug } from "@/lib/public-slug";
 import { sanitizeRichTextHtml } from "@/lib/rich-text";
-import { COUNTRY_OPTIONS, ensureLocationFields } from "@/lib/location-options";
+import { COUNTRY_OPTIONS, ensureLocationFields, locationRoles } from "@/lib/location-options";
 import type { AttendanceSession, BuilderField, BuilderFieldType, BuilderForm, PaymentTier, ReferralCodeConfig } from "@/lib/types";
 import { generateId } from "@/lib/utils";
 import {
@@ -135,7 +135,7 @@ function defaultFields(): BuilderField[] {
     { id: generateId(), type: "email", label: "Email", placeholder: "you@example.com", required: false, role: "email" },
     { id: generateId(), type: "dropdown", label: "Country", required: true, options: [...COUNTRY_OPTIONS], role: "country" },
     { id: generateId(), type: "dropdown", label: "City", required: false, allowOther: true, role: "city" }
-  ]);
+  ], locationRoles);
 }
 
 export default function FormBuilderPage() {
@@ -339,7 +339,7 @@ export default function FormBuilderPage() {
   }
 
   function addCountryCityFields() {
-    setFields((current) => ensureLocationFields(current));
+    setFields((current) => ensureLocationFields(current, locationRoles));
   }
 
   function moveField(index: number, direction: -1 | 1) {

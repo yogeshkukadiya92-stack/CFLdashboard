@@ -11,7 +11,7 @@ import { getVisibleBuilderFields } from "@/lib/builder-field-visibility";
 import { registrationUtmFields, registrationUtmValue } from "@/lib/registration-utm";
 import { type LiveState, hydratePublicRegistrationState, readLocalArray, readLocalObject, savePublicRegistration, writeLiveStateToLocalStorage } from "@/lib/live-state";
 import { sanitizeRichTextHtml } from "@/lib/rich-text";
-import { COUNTRY_OPTIONS, PHONE_COUNTRIES, countryCode, ensureLocationFields, statesForCountry } from "@/lib/location-options";
+import { COUNTRY_OPTIONS, PHONE_COUNTRIES, countryCode, ensureLocationFields, locationRoles, statesForCountry } from "@/lib/location-options";
 import { cachedCities, loadCities } from "@/lib/location-cities";
 import { internationalPhone, registrationPhoneKey, phoneCallingCode } from "@/lib/phone-number";
 import { resolveRegistrationOtpRequired } from "@/lib/registration-otp";
@@ -128,7 +128,7 @@ function simpleFields(): BuilderField[] {
     { id: "email", type: "email", label: "Email", placeholder: "you@example.com", required: false, role: "email" },
     { id: "country", type: "dropdown", label: "Country", required: true, options: [...COUNTRY_OPTIONS], role: "country" },
     { id: "city", type: "dropdown", label: "City", required: false, allowOther: true, role: "city" }
-  ]);
+  ], locationRoles);
 }
 
 function slugify(value: string) {
@@ -538,6 +538,7 @@ export default function RegistrationPage({ initialState }: { initialState: LiveS
 
   const roleField = (role: NonNullable<BuilderField["role"]>) => model?.fields.find((field) => field.role === role) ?? null;
   const mobileFieldId = roleField("mobile")?.id;
+  const hasCityDropdown = roleField("city")?.type === "dropdown";
   const selectedCountry = answers[roleField("country")?.id ?? ""] ?? "";
   const selectedState = answers[roleField("state")?.id ?? ""] ?? "";
   const [phoneCountryOverride, setPhoneCountryOverride] = useState("");
@@ -549,11 +550,11 @@ export default function RegistrationPage({ initialState }: { initialState: LiveS
   useEffect(() => {
     let active = true;
     setCityError("");
-    if (selectedCountry) loadCities(selectedCountry)
+    if (hasCityDropdown && selectedCountry) loadCities(selectedCountry)
       .then(lists => { if (active) setCityData({ country: selectedCountry, lists }); })
       .catch(() => { if (active) setCityError("Cities could not load. Retry or choose Other to enter your city."); });
     return () => { active = false; };
-  }, [selectedCountry, cityRetry]);
+  }, [hasCityDropdown, selectedCountry, cityRetry]);
   const cityLists = cachedCities(selectedCountry) ?? (cityData.country === selectedCountry ? cityData.lists : undefined);
   const cityLoading = Boolean(selectedCountry && !cityLists && !cityError);
 
@@ -755,11 +756,11 @@ export default function RegistrationPage({ initialState }: { initialState: LiveS
         const stateId = roleField("state")?.id;
         if (stateId) next[stateId] = "";
         const cityId = roleField("city")?.id;
-        if (cityId) next[cityId] = "";
+        if (hasCityDropdown && cityId) next[cityId] = "";
       }
       if (id === roleField("state")?.id) {
         const cityId = roleField("city")?.id;
-        if (cityId) next[cityId] = "";
+        if (hasCityDropdown && cityId) next[cityId] = "";
       }
       return next;
     });
@@ -1279,7 +1280,7 @@ export default function RegistrationPage({ initialState }: { initialState: LiveS
                     loading={field.role === "city" && cityLoading}
                     phoneCountry={phoneCountry}
                     onPhoneCountryChange={setPhoneCountryOverride}
-                    disabled={(field.role === "state" && !selectedCountry) || (field.role === "city" && !selectedState)}
+                    disabled={field.type === "dropdown" && ((field.role === "state" && !selectedCountry) || (field.role === "city" && !selectedState))}
                     value={answers[field.id] ?? ""}
                   />
                 ))}

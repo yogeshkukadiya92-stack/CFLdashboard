@@ -6,7 +6,7 @@ import { featureGroups, primaryTag, type TagPolicy } from "@/lib/tag-features";
 import { filterRepeaterWorkshops } from "@/lib/repeater-workshops";
 import { amountInPaise, applyManualPayment, paymentBalance } from "@/lib/manual-workshop-payment";
 import { registrationPaymentLabel } from "@/lib/registration-payment-display";
-import { ensureLocationFields } from "@/lib/location-options";
+import { ensureLocationFields, locationRoles } from "@/lib/location-options";
 import { consumeWorkshopPanelUrl } from "@/lib/workshop-panel-url";
 
 import { DEFAULT_MANUAL_WHATSAPP_TEMPLATE, renderManualWhatsApp } from "@/lib/manual-whatsapp";
@@ -197,8 +197,7 @@ function defaultBuilderFields(): BuilderField[] {
   return ensureLocationFields([
     { id: generateId(), type: "short_text", label: "Full Name", placeholder: "Your full name", required: true, role: "name" },
     { id: generateId(), type: "mobile", label: "Mobile Number", placeholder: "10-digit mobile", required: true, role: "mobile" },
-    { id: generateId(), type: "email", label: "Email", placeholder: "you@example.com", required: false, role: "email" },
-    { id: generateId(), type: "short_text", label: "City", placeholder: "Your city", required: false, role: "city" }
+    { id: generateId(), type: "email", label: "Email", placeholder: "you@example.com", required: false, role: "email" }
   ]);
 }
 
@@ -1708,6 +1707,17 @@ export default function WorkshopMasterPage() {
     setFormFields((current) => current.map((field) => field.id === id ? { ...field, ...patch } : field));
   }
 
+  const locationButtons = locationRoles.filter(role => !formFields.some(field => field.role === role)).map(role => (
+    <button
+      className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-bold capitalize text-slate-700 hover:border-emerald-300 hover:bg-emerald-50"
+      key={role}
+      onClick={() => setFormFields(current => ensureLocationFields(current, [role]))}
+      type="button"
+    >
+      <Plus className="size-3.5" />{role}
+    </button>
+  ));
+
   function addFormField(fieldType: BuilderFieldType) {
     const meta = fieldTypeMeta[fieldType];
     setFormFields((current) => [
@@ -1743,7 +1753,7 @@ export default function WorkshopMasterPage() {
   }
 
   function removeFormField(id: string) {
-    setFormFields((current) => current.filter((field) => field.id !== id));
+    setFormFields((current) => ensureLocationFields(current.filter((field) => field.id !== id)));
   }
 
   function exportCsv() {
@@ -2571,6 +2581,7 @@ export default function WorkshopMasterPage() {
           <div className="mt-3 border-t border-emerald-100 pt-3">
             <p className="mb-2 text-xs font-black uppercase tracking-[0.12em] text-slate-500">Add field</p>
             <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+              {locationButtons}
               {addableTypes.map((fieldType) => (
                 <button
                   className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-bold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 sm:min-h-0"
@@ -2765,6 +2776,7 @@ export default function WorkshopMasterPage() {
                     <div className="mt-3 border-t border-emerald-100 pt-3">
                       <p className="mb-2 text-xs font-black uppercase tracking-[0.12em] text-slate-500">Add field</p>
                       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                        {locationButtons}
                         {addableTypes.map((fieldType) => (
                           <button className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-bold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50" key={fieldType} onClick={() => addFormField(fieldType)} type="button"><Plus className="size-3.5" />{fieldTypeMeta[fieldType].label}</button>
                         ))}
