@@ -28,7 +28,7 @@ function time(value?: string) { const parsed = Date.parse(value || ""); return N
 function iso(value: unknown, fallback = Date.now()) { const n = Number(value); return new Date(Number.isFinite(n) ? n : fallback).toISOString(); }
 function stageId(stage: string) { return stage.trim().toLowerCase().replace(/\s+/g, "_"); }
 function stageName(id: string) { return callFlowStages.find(([code]) => code === id)?.[1] || "Contacted"; }
-function phone(value: string) { const digits = value.replace(/\D/g, ""); return digits.length > 10 ? digits.slice(-10) : digits; }
+function phone(value: string) { const digits = value.replace(/\D/g, ""); return digits.replace(/^(?:91|0)(?=\d{10}$)/, ""); }
 
 export function callDurationLabel(value: unknown) {
   const totalSeconds = Math.max(0, Math.floor(Number(value) || 0));

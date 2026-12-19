@@ -38,6 +38,7 @@ test("call duration and phone helpers provide dashboard-safe values", () => {
   assert.equal(callDurationLabel(65), "1m 05s");
   assert.equal(callDurationLabel(3725), "62m 05s");
   assert.equal(normalizedCallPhone("+91 98765-43210"), "9876543210");
+  assert.notEqual(normalizedCallPhone("+1 9876543210"), normalizedCallPhone("+91 9876543210"));
 });
 
 test("completed calls are written to the lead timeline with salesperson and exact duration", () => {
