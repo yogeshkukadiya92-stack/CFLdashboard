@@ -1452,6 +1452,12 @@ export default function RegistrationPage({ initialState }: { initialState: LiveS
               <CheckCircle2 className="size-9" />
             </span>
             <h2 className="mt-5 text-2xl font-black text-slate-950">{waitingPosition ? "Added to Waiting List" : "Registration Confirmed"}</h2>
+            {waitingPosition ? (
+              <p className="mt-2 break-words font-bold text-emerald-700">
+                {model.title}
+                {model.batch ? ` · Batch ${model.batch}` : null}
+              </p>
+            ) : null}
             <p className="mt-2 text-sm font-bold leading-6 text-slate-500">
               {waitingPosition
                 ? waitingReason === "capacity"
