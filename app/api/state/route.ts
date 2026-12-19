@@ -1,3 +1,4 @@
+import { leadView, mappedCalls, preserveSources } from "@/lib/lead-identity";
 import { NextRequest, NextResponse } from "next/server";
 import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
 import { dashboardStateVersion, deleteLeadRecords, getAppState, getCrmDashboardState, getLeadManagementState, isDbEnabled, saveAppState } from "@/lib/db";
@@ -76,7 +77,7 @@ export async function GET(request: NextRequest) {
       // Filter in PostgreSQL before transferring or parsing other teams' leads.
       const dashboard = await getCrmDashboardState(true, name);
       if (!dashboard) return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
-      return dashboardResponse({ dbEnabled: true, leads: dashboard.leads });
+      return dashboardResponse({ dbEnabled: true, leads: leadView(dashboard.leads as Lead[]).leads });
     }
     const state = (scope === "crm-today" || (scope === "lead-management" && section === "list")) ? await getCrmDashboardState() : scope === "lead-management"
       ? await getLeadManagementState() : await getAppState();
@@ -86,7 +87,7 @@ export async function GET(request: NextRequest) {
       const user = users.find((item) => item.id === access.session.userId && item.active);
       if (!user) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
       const name = salespersonName(state, access.session.salesPersonId) || user.name;
-      const leads = (state.leads as Lead[]).filter((lead) => lead.assignedTo === name);
+      const { leads } = leadView((state.leads as Lead[]).filter((lead) => lead.assignedTo === name));
       const salesPeople = state.salesPeople.filter((item: unknown) => String((item as { id?: unknown })?.id) === user.salesPersonId);
       return NextResponse.json({ dbEnabled: true, leads, salesPeople });
     }
@@ -96,6 +97,13 @@ export async function GET(request: NextRequest) {
       salesTeamUsers: _privateSalesTeamUsers,
       ...publicState
     } = state;
+    if (Array.isArray(publicState.leads)) {
+      const connector = publicState.integrations?.callflow as { callRecords?: Array<{leadId:string;connected?:boolean}> } | undefined;
+      const records = Array.isArray(connector?.callRecords) ? connector.callRecords : [];
+      const view = leadView(publicState.leads as Lead[], records);
+      publicState.leads = view.leads;
+      if (connector && records.length) publicState.integrations = { ...publicState.integrations, callflow: { ...connector, callRecords: mappedCalls(records,view.aliases) } };
+    }
     return scope === "crm-today" ? dashboardResponse({ dbEnabled: true, ...publicState }) : NextResponse.json({ dbEnabled: true, ...publicState }, { headers });
   } catch (error) {
     return NextResponse.json({ dbEnabled: true, error: "Failed to read DB state" }, { status: 500 });
@@ -118,12 +126,12 @@ export async function POST(request: NextRequest) {
       if (!user || !Array.isArray(body?.leads)) return NextResponse.json({ message: "Forbidden" }, { status: 403 });
       const name = salespersonName(state, access.session.salesPersonId) || user.name;
       const incoming = new Map((body.leads as Lead[]).map((lead) => [lead.id, lead]));
-      const merged = (state.leads as Lead[]).map((lead) => {
+      const merged = leadView(state.leads as Lead[]).leads.map((lead) => {
         if (lead.assignedTo !== name) return lead;
         const update = incoming.get(lead.id);
         return update && update.assignedTo === name ? update : lead;
       });
-      await saveAppState({ leads: merged });
+      await saveAppState({ leads: preserveSources(state.leads as Lead[], merged) });
       return NextResponse.json({ ok: true, dbEnabled: true });
     }
     const patch: Record<string, unknown> = {};
@@ -135,6 +143,11 @@ export async function POST(request: NextRequest) {
         patch[field] = body[field];
       }
     });
+    if (Array.isArray(patch.leads)) {
+      const current = await getAppState();
+      if (!current) return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
+      patch.leads = preserveSources(current.leads as Lead[], patch.leads as Lead[]);
+    }
     await saveAppState(patch);
     return NextResponse.json({ ok: true, dbEnabled: true });
   } catch {

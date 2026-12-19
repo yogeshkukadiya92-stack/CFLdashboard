@@ -1,3 +1,4 @@
+import { leadView, mappedCalls } from "@/lib/lead-identity";
 import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { callSummary, salespersonCallRows } from "@/lib/call-analytics";
@@ -18,7 +19,7 @@ export async function GET(request: NextRequest) {
   const state = await getAppState();
   if (!state) return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
   const connector = (state.integrations?.callflow && typeof state.integrations.callflow === "object" ? state.integrations.callflow : {}) as { callRecords?: unknown; managerReportDeliveries?: unknown; shiftEvents?: unknown };
-  const records = Array.isArray(connector.callRecords) ? connector.callRecords as CallFlowCallRecord[] : [];
+  const records = Array.isArray(connector.callRecords) ? mappedCalls(connector.callRecords as CallFlowCallRecord[], leadView(state.leads as import("@/lib/types").Lead[]).aliases) : [];
   const now = new Date();
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
   const to = day.format(now);

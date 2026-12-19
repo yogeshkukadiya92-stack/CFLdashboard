@@ -31,6 +31,21 @@ async function ownedLead(client:PoolClient,tenantId:string,membershipId:string,l
   if(!UUID.test(leadId))return false;
   const result=await client.query(`SELECT 1 FROM callflow_leads WHERE tenant_id=$1 AND id=$2 AND assigned_membership_id=$3 AND deleted_at IS NULL`,[tenantId,leadId,membershipId]);return Boolean(result.rowCount);
 }
+// Read the persisted event for both initial sync and later assignment. A link
+// update contains only IDs and must never create a second call or reset duration.
+async function applyIncomingContact(client: PoolClient, member: Membership, callId: string) {
+  await client.query(`UPDATE callflow_leads AS l SET
+    stage = CASE WHEN l.stage IN ('new','new_leads') AND l.opted_out_at IS NULL THEN 'contacted' ELSE l.stage END,
+    first_contacted_at = LEAST(l.first_contacted_at, c.started_at),
+    last_contacted_at = GREATEST(l.last_contacted_at, c.ended_at),
+    updated_at = NOW(), version = l.version + 1
+    FROM callflow_call_events AS c
+    WHERE c.tenant_id=$1 AND c.id=$2 AND c.salesperson_membership_id=$3
+      AND l.tenant_id=c.tenant_id AND l.id=c.lead_id AND l.assigned_membership_id=$3
+      AND l.deleted_at IS NULL AND c.duration_seconds > 0 AND c.ended_at IS NOT NULL
+      AND c.direction='incoming'`, [member.tenant_id, callId, member.id]);
+}
+
 async function applyEvent(client:PoolClient,member:Membership,deviceId:string,event:AppEvent){
   if(!UUID.test(event.eventUuid)||!UUID.test(event.entityId)||!allowedEntities.has(event.entityType))throw new Error("INVALID_EVENT");
   const payload=payloadOf(event);if(JSON.stringify(payload).length>32_000)throw new Error("PAYLOAD_TOO_LARGE");
@@ -41,7 +56,9 @@ async function applyEvent(client:PoolClient,member:Membership,deviceId:string,ev
     if(leadId&&!(await ownedLead(client,member.tenant_id,member.id,leadId)))throw new Error("LEAD_NOT_ASSIGNED");
     if(operation==="UPDATE"&&leadId){
       const updated=await client.query(`UPDATE callflow_call_events SET lead_id=$1,updated_at=NOW() WHERE tenant_id=$2 AND id=$3 AND salesperson_membership_id=$4`,[leadId,member.tenant_id,event.entityId,member.id]);
-      if(!updated.rowCount)throw new Error("CALL_NOT_FOUND");return;
+      if(!updated.rowCount)throw new Error("CALL_NOT_FOUND");
+      await applyIncomingContact(client, member, event.entityId);
+      return;
     }
     if(!normalized)return; // Dial initiation is acknowledged; completed call-log event carries canonical metadata.
     const direction=text(payload.direction,20).toLowerCase()==="incoming"?"incoming":"outgoing";
@@ -53,7 +70,8 @@ async function applyEvent(client:PoolClient,member:Membership,deviceId:string,ev
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NOW()) ON CONFLICT (tenant_id,id) DO UPDATE SET
       lead_id=COALESCE(EXCLUDED.lead_id,callflow_call_events.lead_id),result=EXCLUDED.result,phone_normalized=EXCLUDED.phone_normalized,sim_slot=EXCLUDED.sim_slot,sim_label=EXCLUDED.sim_label,phone_account_id=EXCLUDED.phone_account_id,connected_at=EXCLUDED.connected_at,ended_at=EXCLUDED.ended_at,duration_seconds=EXCLUDED.duration_seconds,updated_at=NOW()
       WHERE callflow_call_events.salesperson_membership_id=EXCLUDED.salesperson_membership_id`,[event.entityId,member.tenant_id,event.eventUuid,leadId||null,member.id,direction,result,normalized,simSlot,text(payload.simLabel,100)||null,text(payload.phoneAccountId,200)||null,started,duration>0?started:null,ended,duration,deviceId]);
-    if(leadId)await client.query(`UPDATE callflow_leads SET first_contacted_at=COALESCE(first_contacted_at,$1),last_contacted_at=GREATEST(COALESCE(last_contacted_at,$1),COALESCE($2,$1)),updated_at=NOW(),version=version+1 WHERE tenant_id=$3 AND id=$4`,[started,ended,member.tenant_id,leadId]);
+    if (leadId && direction === "incoming" && duration > 0) await applyIncomingContact(client, member, event.entityId);
+    if(leadId && direction === "outgoing")await client.query(`UPDATE callflow_leads SET first_contacted_at=COALESCE(first_contacted_at,$1),last_contacted_at=GREATEST(COALESCE(last_contacted_at,$1),COALESCE($2,$1)),updated_at=NOW(),version=version+1 WHERE tenant_id=$3 AND id=$4`,[started,ended,member.tenant_id,leadId]);
     return;
   }
   if(event.entityType==="LEAD"&&!leadId)leadId=event.entityId;

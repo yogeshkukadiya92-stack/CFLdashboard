@@ -1,3 +1,4 @@
+import { restoredCalls } from "@/lib/lead-identity";
 import { importedCallHistory } from "@/lib/imported-call-history";
 import { centralChanges } from "@/lib/central-app-sync";
 import { callFlowLeadScope } from "@/lib/callflow-lead-scope";
@@ -21,7 +22,8 @@ export async function GET(request: NextRequest) {
   if (!user) return NextResponse.json({ error: "Account is inactive." }, { status: 401 });
   const person = (state.salesPeople as Array<{ id?: string; name?: string }>).find((item) => item.id === identity.salesPersonId);
   const assignee = person?.name || user.name;
-  const cursor = Number(Buffer.from(request.nextUrl.searchParams.get("cursor") || "MA", "base64url").toString("utf8")) || 0;
+  const rawCursor = Buffer.from(request.nextUrl.searchParams.get("cursor") || "MA", "base64url").toString("utf8");
+  const cursor = Number(rawCursor.split("|")[0]) || 0;
   const now = Date.now();
   const { assignedLeads, deletedLeadIds, deletedFollowUpIds } = callFlowLeadScope(state.leads as Lead[], identity.salesPersonId, assignee);
   const phoneCounts = (state.leads as Lead[]).reduce((counts, lead) => { const phone = lead.mobile.replace(/\D/g, "").slice(-10); if (phone) counts.set(phone, (counts.get(phone) || 0) + 1); return counts; }, new Map<string, number>());
@@ -41,12 +43,19 @@ export async function GET(request: NextRequest) {
   })));
   const imported = await importedCallHistory(identity.salesPersonId, cursor);
   const allowedLeadIds = new Set(assignedLeads.map(lead => lead.id));
-  const calls = imported.map(record => ({
+  const externalCalls = imported.map(record => ({
     id: record.id, serverId: record.id, leadId: allowedLeadIds.has(record.leadId) ? record.leadId : null,
     employeeId: identity.userId, campaignId: null, normalizedPhone: "+91" + record.phone,
     direction: record.direction, startedAt: Date.parse(record.startedAt), answeredAt: null,
     endedAt: null, failureReason: record.outcome || "Imported · Outcome unavailable",
   }));
+  // Replay assigned call IDs once for existing devices. Room ignores a replay
+  // of a stored ID and keeps offline edits on the original source lead.
+  const records = (state.integrations.callflow as {callRecords?: import("@/lib/callflow-connector").CallFlowCallRecord[]} | undefined)?.callRecords;
+  const nativeCalls = restoredCalls(assignedLeads, Array.isArray(records) ? records : [],
+    identity.salesPersonId, identity.userId, rawCursor.endsWith("|calls1") ? cursor : 0);
+  const importedIds = new Set(externalCalls.map(row => row.id));
+  const calls = [...externalCalls, ...nativeCalls.filter(row => !importedIds.has(row.id))];
   const notes = imported.flatMap(record => record.note && allowedLeadIds.has(record.leadId) ? [{
     id: record.id + "-note", leadId: record.leadId,
     callId: record.id, body: record.note, createdAt: Date.parse(record.startedAt),
@@ -57,5 +66,5 @@ export async function GET(request: NextRequest) {
     .filter((item) => item.type === "note" && item.message)
     .map((item) => ({ id: item.id, leadId: lead.id, callId: null, body: item.message, createdAt: Date.parse(item.createdAt) || now, createdBy: item.createdBy || "CallFlow", deviceId: "cfl-dashboard" })));
   const allNotes = [...notes, ...leadNotes];
-  return NextResponse.json({ leads, calls, callEvents: [], notes: allNotes, followUps, leadStages: callFlowStages.map(([id, name], sortOrder) => ({ id, code: id.toUpperCase(), name, sortOrder, active: true })), dispositions: callFlowDispositions.map(([id, code, name, requiresNote, requiresFollowUp, targetStageId], sortOrder) => ({ id, code, name, icon: null, sortOrder, active: true, requiresNote, requiresFollowUp, targetStageId })), appConfiguration, deletedLeadIds, deletedFollowUpIds, nextCursor: Buffer.from(String(now)).toString("base64url"), serverTimestamp: new Date(now).toISOString() });
+  return NextResponse.json({ leads, calls, callEvents: [], notes: allNotes, followUps, leadStages: callFlowStages.map(([id, name], sortOrder) => ({ id, code: id.toUpperCase(), name, sortOrder, active: true })), dispositions: callFlowDispositions.map(([id, code, name, requiresNote, requiresFollowUp, targetStageId], sortOrder) => ({ id, code, name, icon: null, sortOrder, active: true, requiresNote, requiresFollowUp, targetStageId })), appConfiguration, deletedLeadIds, deletedFollowUpIds, nextCursor: Buffer.from(String(now) + "|calls1").toString("base64url"), serverTimestamp: new Date(now).toISOString() });
 }

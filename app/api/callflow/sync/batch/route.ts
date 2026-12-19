@@ -1,3 +1,4 @@
+import { leadView } from "@/lib/lead-identity";
 import { applyCentralSync } from "@/lib/central-app-sync";
 import { ownsAttendanceLead } from "@/lib/callflow-attendance";
 import { NextRequest, NextResponse } from "next/server";
@@ -43,7 +44,9 @@ export async function POST(request: NextRequest) {
         const phoneMatches = callPhone
           ? leads.map((lead, leadIndex) => ({ lead, leadIndex })).filter(({ lead }) => normalizedCallPhone(lead.mobile) === callPhone)
           : [];
-        const matched = phoneMatches.find(({ lead }) => ownsAttendanceLead(lead, identity.salesPersonId, assignee));
+        const assigned = phoneMatches.filter(({ lead }) => ownsAttendanceLead(lead, identity.salesPersonId, assignee));
+        const customers = leadView(assigned.map(item => item.lead)).leads;
+        const matched = customers.length === 1 ? assigned.find(item => item.lead.id === customers[0].id) : null;
         if (matched) { index = matched.leadIndex; leadId = matched.lead.id; }
       }
       if (index < 0 && event.entityType === "CALL" && payload.endedAt && !leadId) {
@@ -69,7 +72,22 @@ export async function POST(request: NextRequest) {
       if (index < 0) { failedEventIds.push(event.eventUuid); continue; }
       if (event.entityType === "CALL" && event.operation === "UPDATE" && payload.leadId && !payload.endedAt) {
         const recordIndex = callRecords.findIndex((record) => record.salespersonId === identity.salesPersonId && record.id === String(payload.callId || event.entityId));
-        if (recordIndex >= 0) callRecords[recordIndex] = {
+        if (recordIndex < 0) { failedEventIds.push(event.eventUuid); continue; }
+        const original = callRecords[recordIndex];
+        if (original.leadId && original.leadId !== leadId) {
+          const pair = leadView(leads.filter(lead => [original.leadId,leadId].includes(lead.id)));
+          if (!pair.aliases.size) { failedEventIds.push(event.eventUuid); continue; }
+        }
+        if (!original.leadId) {
+          const previous = leads[index];
+          const linked = applyCallFlowEvent(previous, { ...event, payload: {
+            direction: original.direction, durationSeconds: original.durationSeconds,
+            startedAt: Date.parse(original.startedAt), endedAt: Date.parse(original.endedAt),
+          } }, user.name);
+          leads[index] = { ...linked, updatedAt: new Date(now).toISOString(),
+            lastActivityAt: (previous.lastActivityAt || "") > original.startedAt ? previous.lastActivityAt : original.startedAt };
+        }
+        callRecords[recordIndex] = {
           ...callRecords[recordIndex],
           leadId,
           leadName: leads[index].name,

@@ -83,3 +83,15 @@ test("CallFlow sync preserves the original date of an imported lead", () => {
   assert.equal(delta.createdAt, Date.parse(historical.createdAt));
   assert.equal(delta.updatedAt, Date.parse(historical.updatedAt));
 });
+
+test("only answered incoming calls promote a new lead, including late assignments", () => {
+  const apply = (stage: Lead["stage"], seconds: number, direction = "INCOMING") =>
+    applyCallFlowEvent({ ...lead(), stage }, {
+      eventUuid: "link", entityType: "CALL", entityId: "call-1", operation: "UPDATE",
+      payload: { direction, startedAt: 1000, endedAt: 1000 + seconds * 1000, durationSeconds: seconds },
+    }, "Sales One");
+  assert.equal(apply("New Leads", 75).stage, "Contacted");
+  assert.equal(apply("New Leads", 0).stage, "New Leads");
+  assert.equal(apply("New Leads", 75, "OUTGOING").stage, "New Leads");
+  assert.equal(apply("Qualified", 75).stage, "Qualified");
+});

@@ -96,6 +96,7 @@ export function applyCallFlowEvent(lead: Lead, event: CallFlowEvent, actor: stri
   if (event.entityType === "CALL") {
     const duration = Math.max(0, Number(payload.durationSeconds) || 0);
     const direction = String(payload.direction || "OUTGOING").toLowerCase();
+    if (direction === "incoming" && duration > 0 && payload.endedAt && stage === "New Leads" && !doNotCall) stage = "Contacted";
     const message = payload.endedAt
       ? `${direction === "incoming" ? "Incoming" : "Outgoing"} call · ${callDurationLabel(duration)} · ${duration > 0 ? "Connected" : direction === "incoming" ? "Missed" : "Not connected"} · Salesperson: ${actor}`
       : `Call initiated from CallFlow${payload.callId ? ` (${String(payload.callId).slice(0, 8)})` : ""}`;

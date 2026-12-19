@@ -8,8 +8,8 @@ export async function GET() {
     if (!db) throw new Error("Database unavailable");
     const ready = await db.query("SELECT 1 FROM cfl_registration_migrations WHERE version=1");
     if (!ready.rowCount) throw new Error("Registration storage is not ready");
-    return NextResponse.json({ status: "ok" }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ status: "ok" }, { headers: { "Cache-Control": "no-store", "X-CallFlow-Revision": "lead-sync-50" } });
   } catch {
-    return NextResponse.json({ status: "unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ status: "unavailable" }, { status: 503, headers: { "Cache-Control": "no-store", "X-CallFlow-Revision": "lead-sync-50" } });
   }
 }
