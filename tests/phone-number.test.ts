@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { internationalPhone, registrationPhoneKey, phoneCallingCode } from "../lib/phone-number.ts";
+import { leadPhoneKey, internationalPhone, registrationPhoneKey, phoneCallingCode } from "../lib/phone-number.ts";
 
 test("country-specific numbers retain their full international identity", () => {
   assert.equal(internationalPhone("9876543210"), "+919876543210");
@@ -28,4 +28,15 @@ test("calling codes use telephone numbering plans rather than area-code descript
   assert.equal(phoneCallingCode("JM"), "1");
   assert.equal(phoneCallingCode("GB"), "44");
   assert.equal(phoneCallingCode("AE"), "971");
+});
+
+test("lead entry preserves international numbers for duplicate checks and calls", () => {
+  for (const input of ["+49 163 7367110", "491637367110", "+491637367110"]) {
+    assert.equal(leadPhoneKey(input), "+491637367110");
+    assert.equal(internationalPhone(leadPhoneKey(input)), "+491637367110");
+  }
+  assert.equal(leadPhoneKey("+91 9876543210"), leadPhoneKey("9876543210"));
+  assert.equal(leadPhoneKey("9876543210"), "9876543210");
+  assert.equal(leadPhoneKey("123"), "");
+  assert.equal(leadPhoneKey("abc491637367110"), "");
 });

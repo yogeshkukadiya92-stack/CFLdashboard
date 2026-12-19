@@ -22,3 +22,14 @@ export function registrationPhoneKey(value: unknown): string {
 export function phoneCallingCode(country: string): string {
   try { return getCountryCallingCode(country as CountryCode); } catch { return ""; }
 }
+
+/** Lead entry also accepts full country-prefixed digits pasted without a plus. */
+export function leadPhoneKey(value: string): string {
+  const text = value.trim();
+  if (!/^\+?[\d\s().-]+$/.test(text)) return "";
+  const digits = text.replace(/\D/g, "");
+  const number = !text.startsWith("+") && digits.length > 10 && !digits.startsWith("0")
+    ? "+" + digits
+    : text;
+  return registrationPhoneKey(internationalPhone(number));
+}
