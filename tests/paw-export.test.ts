@@ -35,3 +35,21 @@ test('master name wins over stale registration link copy without changing regist
   assert.equal(result.registrations.length,37);
   assert.ok(result.registrations.every(r=>r.workshopId==='paw-30'));
 });
+
+test('exports real batches, resolves legacy names, keeps ambiguous registrations unassigned and strips private answers',()=>{
+ const f=pawExport({workshops:[{id:'w',name:'PAW',batches:[{id:'a',name:'Morning',status:'open'},{id:'b',name:'Evening',status:'completed'}]}],registrations:[{id:'r1',workshopId:'w',batchId:'a',isRepeater:true,updatedAt:'2027-01-01T00:00:00Z',answers:{secret:'hidden'}},{id:'r2',workshopId:'w',batch:'evening'},{id:'r3',workshopId:'w'}]});
+ assert.deepEqual(f.workshops[0].batches.map(b=>b.id),['a','b']);assert.equal(f.registrations[0].batchId,'a');assert.equal(f.registrations[0].isRepeater,true);assert.equal(f.registrations[1].batchId,'b');assert.equal(f.registrations[2].batchId,null);assert.equal(f.registrations[2].batchUnresolved,true);assert.equal('answers' in f.registrations[0],false);
+});
+test('legacy default batch is stable and empty batches remain available',()=>{
+ const f=pawExport({workshops:[{id:'w',name:'PAW',batch:'Main Batch'},{id:'empty',name:'PAW next',batches:[{id:'e',name:'Next',status:'open'}]}],registrations:[{id:'r',workshopId:'w'}]});
+ assert.equal(f.registrations[0].batchId,'w:default');assert.equal(f.workshops[1].batches[0].id,'e');
+});
+test('batch filtering, incremental safety, pagination and complete-snapshot marker',async()=>{
+ const {selectPawFeed}=await import('../lib/paw-export.ts');
+ const f=pawExport({workshops:[{id:'w',name:'PAW'}],registrations:[{id:'b',workshopId:'w'},{id:'a',workshopId:'w',updatedAt:'2020-01-01T00:00:00Z'},{id:'c',workshopId:'w',updatedAt:'2030-01-01T00:00:00Z'}]});
+ assert.equal(selectPawFeed(f,new URLSearchParams()).fullSnapshot,true);
+ const first=selectPawFeed(f,new URLSearchParams('limit=1'));assert.equal(first.registrations[0].id,'a');assert.equal(first.nextCursor,'1');assert.equal(first.fullSnapshot,false);
+ assert.deepEqual(selectPawFeed(f,new URLSearchParams('updated_since=2025-01-01')).registrations.map(r=>r.id),['b','c']);
+ assert.equal(selectPawFeed(f,new URLSearchParams('batchId=w%3Adefault')).registrations.length,3);
+ for(const q of ['limit=0','cursor=-1','updated_since=bad','limit=5001'])assert.throws(()=>selectPawFeed(f,new URLSearchParams(q)));
+});
