@@ -25,7 +25,11 @@ const request = (originHeader = origin, cookie = "", body?: unknown, url = "http
     body: body === undefined ? undefined : JSON.stringify(body) });
 
 test("company writes require the canonical public origin, also behind TLS termination", async () => {
-  Object.assign(process.env, { NODE_ENV: "production", NEXT_PUBLIC_APP_URL: origin + "/" });
+  Object.assign(process.env, { NODE_ENV: "production", NEXT_PUBLIC_APP_URL: "https://legacy.test" });
+  delete process.env.CALLFLOW_COMPANY_ORIGIN;
+  assert.ok(companyRequestIsSameOrigin(request("https://dashboard.coachforlife.in")));
+  assert.equal(companyRequestIsSameOrigin(request("https://legacy.test")), false);
+  process.env.CALLFLOW_COMPANY_ORIGIN = origin + "/";
   assert.ok(companyRequestIsSameOrigin(request()));
   for (const invalid of ["", "null", "http://dashboard.test", origin + ":8443", "https://foreign.test", origin + "/path"]) {
     assert.equal((await login.POST(request(invalid))).status, 403);
@@ -41,9 +45,9 @@ test("company writes require the canonical public origin, also behind TLS termin
   assert.equal((await login.POST(request(origin, "", { password: [], identity: 1 }))).status, 400);
   assert.equal((await login.POST(request(origin, "", { password: "x", identity: "123" }))).status, 401);
   const local = "http://localhost:3000";
-  process.env.NEXT_PUBLIC_APP_URL = local;
+  process.env.CALLFLOW_COMPANY_ORIGIN = local;
   assert.equal(companyRequestIsSameOrigin(request(local, "", undefined, local)), false);
-  Object.assign(process.env, { NODE_ENV: "test", NEXT_PUBLIC_APP_URL: origin });
+  Object.assign(process.env, { NODE_ENV: "test", CALLFLOW_COMPANY_ORIGIN: origin });
   assert.ok(companyRequestIsSameOrigin(request(local, "", undefined, local)));
 });
 
@@ -52,7 +56,7 @@ const url = process.env.COMPANY_AUTH_TEST_DATABASE_URL;
 test("company login, tenant isolation, role changes, revocation and concurrent limits", { skip: !url }, async t => {
   const target = new URL(url!);
   assert.ok(["localhost", "127.0.0.1"].includes(target.hostname) && /test/i.test(target.pathname));
-  Object.assign(process.env, { DATABASE_URL: url, NEXT_PUBLIC_APP_URL: origin });
+  Object.assign(process.env, { DATABASE_URL: url, CALLFLOW_COMPANY_ORIGIN: origin });
   const pool = requirePlatformPool();
   const a = randomUUID(), b = randomUUID(), user = randomUUID();
   const email = user + "@test.invalid", phone = "919" + randomInt(100000000, 999999999);

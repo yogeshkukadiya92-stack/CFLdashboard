@@ -36,11 +36,13 @@ export function companyRequestIsSameOrigin(request: Request) {
   try {
     // Coolify terminates TLS. Use the configured public origin, never forwarded client headers.
     const production = process.env.NODE_ENV === "production";
-    const { NEXT_PUBLIC_APP_URL } = process.env;
+    // The shared deployment's legacy public URL can point to another site.
+    // Pin company sign-in and writes to their own trusted HTTPS origin.
+    const configured = process.env.CALLFLOW_COMPANY_ORIGIN?.trim();
     const target = new URL(request.url);
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname);
     if (!production && local && target.origin === origin) return true;
-    const expected = new URL(NEXT_PUBLIC_APP_URL?.trim() || (production ? "https://dashboard.coachforlife.in" : target.origin));
+    const expected = new URL(configured || (production ? "https://dashboard.coachforlife.in" : target.origin));
     return expected.protocol === "https:" && !expected.username && !expected.password && expected.origin === origin;
   } catch { return false; }
 }

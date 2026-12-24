@@ -18,6 +18,8 @@ Set these server-only variables on every replica through your secret manager.
 
 In [Meta webhook settings](https://developers.facebook.com/docs/graph-api/webhooks/getting-started), verify `https://<dashboard-host>/api/company/whatsapp/webhook` using the verification token. Subscribe to the **messages** field of the WhatsApp Business Account (WABA). Allow public GET and POST on that callback. Preserve raw bytes and `X-Hub-Signature-256` through proxies. Keep the legacy registration callback unchanged.
 
+Company sign-in and all company mutations use the dedicated `CALLFLOW_COMPANY_ORIGIN` (defaults to `https://dashboard.coachforlife.in` in production). Set this explicitly to the HTTPS origin on other deployments. The legacy registration application may use a separate public URL.
+
 ## Test company
 
 Set `CALLFLOW_WA_PILOT_MANAGER_HASH` only during first provision. This is the standard scrypt hash from `lib/owner-crypto.ts` of a new randomly generated password. Supply the hash at runtime and store the password separately with the operator. Disable this variable on preview builds and remove it after provisioning. Never put passwords or hashes in version control.
