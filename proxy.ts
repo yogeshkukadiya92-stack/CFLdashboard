@@ -50,6 +50,15 @@ function nextWithFreshHtml(pathname: string) {
 
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  // Separate sessions for the SaaS dashboard. Company APIs validate the
+  // database session or, for the public callback, Meta's signature/challenge.
+  if (pathname.startsWith("/company/") || pathname.startsWith("/api/company/")) {
+    const response = nextWithFreshHtml(pathname);
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    response.headers.set("Content-Security-Policy", "frame-ancestors 'none'; form-action 'self'; base-uri 'self'; connect-src 'self'");
+    return response;
+  }
   const signedIn = await verifyAuthToken(request.cookies.get(AUTH_COOKIE_NAME)?.value);
   const salesSession = await readSalesSession(request.cookies.get(SALES_SESSION_COOKIE)?.value);
 

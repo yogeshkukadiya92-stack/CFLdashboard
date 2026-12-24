@@ -43,6 +43,15 @@ try {
       throw error;
     }
   }
+  if (process.env.CALLFLOW_WA_PILOT_MANAGER_HASH) {
+    try {
+      const { provisionWhatsAppPilot } = await import("./provision-whatsapp-pilot.mjs");
+      await provisionWhatsAppPilot(client, process.env.CALLFLOW_WA_PILOT_MANAGER_HASH);
+    } catch {
+      // A pilot identity conflict must not interrupt the main service.
+      console.error("Skipped WhatsApp test company setup. Check the pilot setting and identity availability.");
+    }
+  }
 } finally {
   await client.query("SELECT pg_advisory_unlock(hashtext('callflow_schema_migrations'))").catch(() => undefined);
   client.release();
