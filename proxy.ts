@@ -52,7 +52,7 @@ export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   // Separate sessions for the SaaS dashboard. Company APIs validate the
   // database session or, for the public callback, Meta's signature/challenge.
-  if (pathname.startsWith("/company/") || pathname.startsWith("/api/company/")) {
+  if (pathname === "/callflow-join" || pathname.startsWith("/company/") || pathname.startsWith("/api/company/")) {
     const response = nextWithFreshHtml(pathname);
     response.headers.set("Referrer-Policy", "no-referrer");
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
@@ -69,6 +69,14 @@ export async function proxy(request: NextRequest) {
     (pathname === "/" || (pathname === "/login" && (!request.nextUrl.searchParams.get("next") || request.nextUrl.searchParams.get("next") === "/")))) {
     const response = NextResponse.redirect(new URL("/tag-login", request.url));
     response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  }
+
+  if (pathname === "/callflow-admin" && signedIn) {
+    const response = nextWithFreshHtml(pathname);
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    response.headers.set("Content-Security-Policy", "frame-ancestors 'none'; form-action 'self'; base-uri 'self'; connect-src 'self'");
     return response;
   }
 

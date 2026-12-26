@@ -41,7 +41,7 @@ export async function loginCentralAccount(identityValue: string, password: strin
       JOIN callflow_memberships membership ON membership.user_id = users.id AND membership.status = 'active'
       JOIN callflow_companies company ON company.id = membership.tenant_id
       WHERE (users.email_normalized = $1 OR ($2 <> '' AND right(users.mobile_normalized, 10) = $2))
-      ORDER BY membership.created_at DESC LIMIT 1 FOR UPDATE OF users
+      ORDER BY membership.created_at DESC LIMIT 1 FOR UPDATE OF users, membership
     `, [identity, mobile]);
     const row = account.rows[0];
     if (!row) { await client.query("ROLLBACK"); return null; }

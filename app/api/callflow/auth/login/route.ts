@@ -6,6 +6,7 @@ import type { SalesTeamUser } from "@/lib/types";
 import { usesSupabaseAuth, supabasePasswordLogin } from "@/lib/supabase-auth";
 import { createPersonalWorkspace } from "@/lib/callflow-signup";
 import { requirePlatformPool } from "@/lib/platform/database";
+import { checkPendingTeamLogin, TeamAccessError } from "@/lib/team-access";
 import { centralAccountSchemaAvailable, loginCentralAccount } from "@/lib/callflow-central-session";
 
 export async function POST(request: NextRequest) {
@@ -30,6 +31,10 @@ export async function POST(request: NextRequest) {
         installId: String(body.installId || ""), deviceName: body.deviceName, appVersion: body.appVersion,
       }, verifiedSupabaseId);
       if (central) return NextResponse.json(central);
+      if (await checkPendingTeamLogin(identity,password)) {
+        return NextResponse.json({ code: "access_pending", error: "Your team account is waiting for approval." },
+          { status: 403, headers: { "Cache-Control": "no-store" } });
+      }
     }
     const mobile = identity.replace(/\D/g, "").slice(-10);
     const state = await getAppState();
@@ -43,6 +48,7 @@ export async function POST(request: NextRequest) {
     await saveAppState({ salesTeamUsers: [updated, ...users.filter((item) => item.id !== user.id)] });
     return NextResponse.json({ accessToken: createCallFlowToken(tokenIdentity, "access", 3600), refreshToken: createCallFlowToken(tokenIdentity, "refresh", 60 * 60 * 24 * 30), expiresAt, employeeName: user.name, mobile: user.mobile });
   } catch (error) {
+    if (error instanceof TeamAccessError) return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof Error && error.message === "EMAIL_NOT_CONFIRMED") return NextResponse.json({ error: "Confirm your email before signing in." }, { status: 403 });
     if (error instanceof Error && error.message === "AUTH_RATE_LIMITED") return NextResponse.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
     if (error instanceof Error && error.message === "AUTH_UNAVAILABLE") return NextResponse.json({ error: "Authentication is temporarily unavailable." }, { status: 503 });
