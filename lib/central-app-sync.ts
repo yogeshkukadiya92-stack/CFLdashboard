@@ -1,4 +1,5 @@
 import "server-only";
+import { mobileMembership } from "./mobile-membership.ts";
 import type { PoolClient } from "pg";
 import type { CallFlowIdentity } from "./callflow-auth.ts";
 import { withTenantTransaction } from "./platform/database.ts";
@@ -24,8 +25,16 @@ const encodeSyncCursor=(cursor:SyncCursor)=>Buffer.from(JSON.stringify(cursor)).
 function advancedMark(rows:Record<string,unknown>[],timeKey:string,idKey:string,prior:SyncMark,limit:number,highWater:Date,emptyId=ZERO_UUID):SyncMark{if(rows.length<limit)return[highWater.toISOString(),emptyId];const last=rows.at(-1);return last?[String(last.cursor_time ?? new Date(last[timeKey] as string|Date).toISOString()),String(last[idKey])]:prior}
 
 async function membership(client:PoolClient,identity:CallFlowIdentity):Promise<Membership>{
-  const result=await client.query<Membership>(`SELECT membership.id,membership.tenant_id,membership.user_id,users.display_name AS name FROM callflow_memberships membership JOIN callflow_users users ON users.id=membership.user_id WHERE membership.tenant_id=$1 AND membership.user_id=$2 AND membership.role='salesperson' AND membership.status='active' AND users.status='active'`,[identity.tenantId,identity.userId]);
-  if(!result.rows[0])throw new Error("ACCOUNT_INACTIVE");return result.rows[0];
+  const result=await client.query<Membership & Parameters<typeof mobileMembership>[0]>(`SELECT
+    membership.id,membership.tenant_id,membership.user_id,membership.role,users.display_name AS name,
+    users.display_name,users.mobile_normalized,company.name AS company_name,company.slug AS company_slug
+    FROM callflow_memberships membership JOIN callflow_users users ON users.id=membership.user_id
+    JOIN callflow_companies company ON company.id=membership.tenant_id
+    WHERE membership.tenant_id=$1 AND membership.user_id=$2 AND membership.status='active'
+    AND users.status='active' AND company.status='active'`,[identity.tenantId,identity.userId]);
+  const row=result.rows[0];
+  if(!row||!mobileMembership(row))throw new Error("ACCOUNT_INACTIVE");
+  return row;
 }
 async function ownedLead(client:PoolClient,tenantId:string,membershipId:string,leadId:string){
   if(!UUID.test(leadId))return false;

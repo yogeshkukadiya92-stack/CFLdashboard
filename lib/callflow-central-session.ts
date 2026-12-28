@@ -1,4 +1,5 @@
 import "server-only";
+import { mobileMembership } from "./mobile-membership.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createCallFlowToken, type CallFlowIdentity } from "./callflow-auth.ts";
 import { verifyPassword } from "./owner-crypto.ts";
@@ -34,9 +35,9 @@ export async function loginCentralAccount(identityValue: string, password: strin
   try {
     await client.query("BEGIN");
     await client.query("SELECT set_config('callflow.owner_admin', 'true', true)");
-    const account = await client.query<{ company_status: string; display_name: string; email_normalized: string | null; mobile_normalized: string | null; password_hash: string | null; supabase_user_id: string | null; role: string; status: string; tenant_id: string; user_id: string }>(`
+    const account = await client.query<{ company_name: string; company_slug: string; company_status: string; display_name: string; email_normalized: string | null; mobile_normalized: string | null; password_hash: string | null; supabase_user_id: string | null; role: string; status: string; tenant_id: string; user_id: string }>(`
       SELECT users.id AS user_id, users.display_name, users.email_normalized, users.mobile_normalized,
-        users.password_hash, users.supabase_user_id, users.status, membership.tenant_id, membership.role, company.status AS company_status
+        users.password_hash, users.supabase_user_id, users.status, membership.tenant_id, membership.role, company.name AS company_name, company.slug AS company_slug, company.status AS company_status
       FROM callflow_users users
       JOIN callflow_memberships membership ON membership.user_id = users.id AND membership.status = 'active'
       JOIN callflow_companies company ON company.id = membership.tenant_id
@@ -45,7 +46,7 @@ export async function loginCentralAccount(identityValue: string, password: strin
     `, [identity, mobile]);
     const row = account.rows[0];
     if (!row) { await client.query("ROLLBACK"); return null; }
-    if (row.role !== "salesperson" || row.status !== "active" || row.company_status !== "active" || (row.supabase_user_id ? row.supabase_user_id !== verifiedSupabaseId : !row.password_hash || !verifyPassword(password, row.password_hash))) throw new Error("INVALID_CREDENTIALS");
+    if (!mobileMembership(row) || row.status !== "active" || row.company_status !== "active" || (row.supabase_user_id ? row.supabase_user_id !== verifiedSupabaseId : !row.password_hash || !verifyPassword(password, row.password_hash))) throw new Error("INVALID_CREDENTIALS");
     const device = normalizeDevice(deviceInput);
     await client.query(`UPDATE callflow_user_sessions SET revoked_at = NOW(), revoke_reason = 'signed_in_on_another_phone' WHERE user_id = $1 AND revoked_at IS NULL`, [row.user_id]);
     const refreshToken = randomBytes(32).toString("base64url");

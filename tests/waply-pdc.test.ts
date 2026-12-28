@@ -39,3 +39,13 @@ test("cannot supply a membership or group identifier", () => {
     );
   }
 });
+
+import { mobileMembership } from "../lib/mobile-membership.ts";
+test("only the designated manager can sync alongside existing salespeople", () => {
+  const yo = { role: "company_manager", company_name: "Yogesh AI Hub", company_slug: "team-fixture", display_name: "Yo", mobile_normalized: "7990979000" };
+  assert.ok(mobileMembership(yo));
+  for (const other of [{role:"viewer"}, {company_name:"WhatsApp Test"}, {company_slug:"personal-x"}, {display_name:"Other"}, {mobile_normalized:null}]) {
+    assert.equal(mobileMembership({...yo,...other}),false);
+  }
+  assert.ok(mobileMembership({...yo,role:"salesperson",company_name:"Other"}));
+});
