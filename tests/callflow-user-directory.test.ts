@@ -90,6 +90,8 @@ test("one safe row per app user across both schemas, including legacy logins aft
     return users;
   };
   assert.deepEqual(await read(), []);
+  await pool.query("UPDATE app_state SET sales_team_users='null'::jsonb WHERE id=1");
+  assert.deepEqual(await read(), []);
   const crm = [
     { id: account, salesPersonId: "person", name: "Mobile", active: true, mobile, email: "", loginCount: 0,
       passwordHash: hashSalesPassword(password, mobile) },
@@ -151,7 +153,13 @@ test("one safe row per app user across both schemas, including legacy logins aft
     await writeAccountBackup({ userId: id, name: "Example", salesPersonId: id, tenantId },
       [{ table: "calls", id, updatedAt: 1, row: { id, note: "private" } }]);
   }
+  // DB_POOL_MAX=1 ensures the route borrows this same physical connection.
+  const client = await pool.connect();
+  const queries = t.mock.method(client, "query");
+  client.release();
   const users = await read();
+  assert.equal(queries.mock.callCount(), 2);
+  queries.mock.restore();
   const find = (id: string) => users.find(user => user.id === id)!;
   assert.deepEqual(users.map(u => u.id).sort(),
     [app, audit, sync, backup, account, "device", "history", "shift", "restored"].sort());
