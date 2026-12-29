@@ -189,6 +189,18 @@ async function createPersistenceTable() {
     )
     ON CONFLICT (id) DO NOTHING;
   `);
+  // A missing optional directory table must not block startup or CRM sign-ins.
+  try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS cfl_callflow_logins (
+        user_id text PRIMARY KEY,
+        last_login_at timestamptz NOT NULL
+      );
+      ALTER TABLE cfl_callflow_logins ENABLE ROW LEVEL SECURITY;
+    `);
+  } catch {
+    console.warn("CallFlow directory login storage is unavailable.");
+  }
   return true;
   } finally {
     await client.query("SELECT pg_advisory_unlock(73184,5)").catch(()=>undefined);

@@ -46,7 +46,17 @@ export async function POST(request: NextRequest) {
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
     const updated = { ...user, lastLoginAt: new Date().toISOString(), loginCount: user.loginCount + 1 };
     await saveAppState({ salesTeamUsers: [updated, ...users.filter((item) => item.id !== user.id)] });
-    return NextResponse.json({ accessToken: createCallFlowToken(tokenIdentity, "access", 3600), refreshToken: createCallFlowToken(tokenIdentity, "refresh", 60 * 60 * 24 * 30), expiresAt, employeeName: user.name, mobile: user.mobile });
+    const accessToken = createCallFlowToken(tokenIdentity, "access", 3600);
+    const refreshToken = createCallFlowToken(tokenIdentity, "refresh", 60 * 60 * 24 * 30);
+    // Web sign-ins share lastLoginAt and the device list rolls over after 500 installs.
+    try {
+      await requirePlatformPool().query(`INSERT INTO cfl_callflow_logins (user_id, last_login_at)
+        VALUES ($1, now()) ON CONFLICT (user_id) DO UPDATE
+        SET last_login_at = greatest(cfl_callflow_logins.last_login_at, excluded.last_login_at)`, [user.id]);
+    } catch {
+      console.warn("CallFlow directory login activity could not be recorded.");
+    }
+    return NextResponse.json({ accessToken, refreshToken, expiresAt, employeeName: user.name, mobile: user.mobile });
   } catch (error) {
     if (error instanceof TeamAccessError) return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof Error && error.message === "EMAIL_NOT_CONFIRMED") return NextResponse.json({ error: "Confirm your email before signing in." }, { status: 403 });
