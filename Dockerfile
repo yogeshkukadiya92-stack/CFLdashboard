@@ -24,13 +24,19 @@ ARG NEXT_PUBLIC_RESET_DEMO_DATA=false
 ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
     NEXT_PUBLIC_RESET_DEMO_DATA=$NEXT_PUBLIC_RESET_DEMO_DATA
 RUN --mount=type=cache,id=cfl-next,target=/app/.next/cache,sharing=locked \
-    npm run build
+    npm run build && \
+    mv .next/standalone/node_modules /runtime_modules
+
+# Keep traced dependencies reusable even when Next regenerates their timestamps.
+RUN find /runtime_modules -exec touch -h -d @0 {} +
 
 FROM base AS runtime
 ENV NODE_ENV=production \
     PORT=3000 \
     HOSTNAME=0.0.0.0 \
     CFL_STANDALONE=1
+# Copy the many small dependency files before the frequently changing server bundle.
+COPY --from=build --chown=node:node /runtime_modules ./node_modules
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
