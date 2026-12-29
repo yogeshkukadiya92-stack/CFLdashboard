@@ -46,6 +46,7 @@ export function leadToCallFlow(lead: Lead, userId: string, duplicateCount = 1) {
     id: lead.id, serverId: lead.id, name: lead.name, company: lead.interest || null, city: lead.city || null,
     normalizedPhone, displayPhone: lead.mobile || normalizedPhone, stageId: stageId(lead.stage),
     assignedUserId: lead.assignedSalesPersonId || lead.assignedSalesPersonCode || userId,
+    tags: lead.tags ?? [], sourceDetails: lead.sourceDetails ?? [],
     campaignId: lead.source || null, nextFollowUpAt: time(lead.nextFollowUp) || null,
     createdAt: time(lead.createdAt) || null, updatedAt, updatedBy: "cfl-dashboard", version: updatedAt, doNotCall: lead.doNotCall === true || lead.tags?.some((tag) => tag.toLowerCase() === "do not call"), duplicateCount: Math.max(1, duplicateCount),
     score: Math.max(0, Math.round(Number(lead.score) || 0)), quality: lead.priority || null

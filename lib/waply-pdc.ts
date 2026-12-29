@@ -13,7 +13,25 @@ const message = z.union([
   z.strictObject({ at, probe: z.literal(true) }),
   z.strictObject({ at, lead }),
 ]);
-export function readPdc(
+// Each signed envelope has a distinct strict schema. A PDC request can never
+// be replayed into the LP workshop, including its connectivity checks.
+const lpBase = { at, purpose: z.literal("lp-inquiry") };
+const lpMessage = z.union([
+  z.strictObject({ ...lpBase, probe: z.literal(true) }),
+  z.strictObject({ ...lpBase, lead: z.strictObject({
+    id: z.string().uuid(),
+    mobile: z.string().regex(/^[1-9]\d{7,14}$/),
+    name: z.string().trim().max(160)
+  }) }),
+]);
+export function readLp(raw: string, signature: string, key: string, now = Date.now()) {
+  return verified(lpMessage, raw, signature, key, now);
+}
+export function readPdc(raw: string, signature: string, key: string, now = Date.now()) {
+  return verified(message, raw, signature, key, now);
+}
+function verified<T extends { at: number }>(
+  schema: z.ZodType<T>,
   raw: string,
   signature: string,
   key: string,
@@ -35,7 +53,7 @@ export function readPdc(
       )
     )
       return null;
-    const payload = message.parse(JSON.parse(raw));
+    const payload = schema.parse(JSON.parse(raw));
     return Math.abs(now - payload.at) <= 300000 ? payload : null;
   } catch {
     return null;

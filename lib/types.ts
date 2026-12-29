@@ -274,7 +274,7 @@ export interface RegistrationEntry {
   amountDue: number;
   status: "Paid" | "Due";
   whatsappVerificationStatus?: "verified" | "not_verified" | "not_required";
-  source?: "registration_link" | "landing_page" | "manual";
+  source?: "registration_link" | "landing_page" | "manual" | "WhatsApp";
   landingPageSlug?: string;
   createdAt: string;
   batch?: string;

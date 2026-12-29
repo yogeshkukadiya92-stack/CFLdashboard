@@ -120,7 +120,7 @@ export function upsertLeadFromRegistration(
 
   const now = validIso(registration.createdAt) ?? new Date().toISOString();
   const workshop = String(registration.workshopTitle ?? "Workshop").trim();
-  const source = registration.source === "landing_page" ? "Landing Page" : registration.source === "manual" ? "Manual" : "Registration Link";
+  const source = registration.source === "WhatsApp" ? "WhatsApp" : registration.source === "landing_page" ? "Landing Page" : registration.source === "manual" ? "Manual" : "Registration Link";
   const sourceDetails = [`${source}: ${workshop}`, ...registrationUtmDetails(registration.answers)];
   const existingIndex = leads.findIndex((lead) => normalizeLeadMobile(lead.mobile) === mobile);
   const preQualification = extractPreQualification(registration.answers);

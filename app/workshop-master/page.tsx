@@ -5372,6 +5372,9 @@ function RegistrationConfirmationBadge({ status = "pending", statusOptions }: { 
 }
 
 function RegistrationSourceBadge({ source }: { source?: RegistrationEntry["source"] }) {
+  if (source === "WhatsApp") {
+    return <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-700">WhatsApp</span>;
+  }
   if (source === "landing_page") {
     return <span className="rounded-full bg-sky-50 px-3 py-1 text-xs font-black text-sky-700">Landing Page</span>;
   }
