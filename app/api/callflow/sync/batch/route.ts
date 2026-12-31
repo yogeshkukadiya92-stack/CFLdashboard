@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { leadView } from "@/lib/lead-identity";
 import { applyCentralSync } from "@/lib/central-app-sync";
 import { ownsAttendanceLead } from "@/lib/callflow-attendance";
@@ -29,10 +30,17 @@ export async function POST(request: NextRequest) {
     const callRecords = Array.isArray(connector.callRecords) ? connector.callRecords as CallFlowCallRecord[] : [];
     const callOutcomes = Array.isArray(connector.callOutcomes) ? connector.callOutcomes as Array<{ callId: string; leadId: string; outcome: string; note?: string; salespersonId?: string; at: string }> : [];
     const acceptedEventIds: string[] = [], failedEventIds: string[] = [];
+    const rejections: Array<{ event: string; reason: string }> = [];
+    const reference = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 24);
+    const reject = (event: CallFlowEvent, reason: string) => {
+      if (typeof event.eventUuid !== "string" || !event.eventUuid) return;
+      failedEventIds.push(event.eventUuid);
+      rejections.push({ event: reference(event.eventUuid), reason });
+    };
     const now = Date.now();
     let leads = [...state.leads] as Lead[];
     for (const event of events) {
-      if (!event?.eventUuid || !event.entityId) { if (event?.eventUuid) failedEventIds.push(event.eventUuid); continue; }
+      if (!event?.eventUuid || !event.entityId) { if (event) reject(event, "missing_event_or_entity_id"); continue; }
       if (processed.has(event.eventUuid)) { acceptedEventIds.push(event.eventUuid); continue; }
       const payload = parseEventPayload(event);
       let leadId = event.entityType === "LEAD" ? event.entityId : String(payload.leadId || "");
@@ -69,14 +77,14 @@ export async function POST(request: NextRequest) {
         }
         processed.add(event.eventUuid); acceptedEventIds.push(event.eventUuid); continue;
       }
-      if (index < 0) { failedEventIds.push(event.eventUuid); continue; }
+      if (index < 0) { reject(event, "lead_missing_or_not_assigned"); continue; }
       if (event.entityType === "CALL" && event.operation === "UPDATE" && payload.leadId && !payload.endedAt) {
         const recordIndex = callRecords.findIndex((record) => record.salespersonId === identity.salesPersonId && record.id === String(payload.callId || event.entityId));
-        if (recordIndex < 0) { failedEventIds.push(event.eventUuid); continue; }
+        if (recordIndex < 0) { reject(event, "call_record_missing"); continue; }
         const original = callRecords[recordIndex];
         if (original.leadId && original.leadId !== leadId) {
           const pair = leadView(leads.filter(lead => [original.leadId,leadId].includes(lead.id)));
-          if (!pair.aliases.size) { failedEventIds.push(event.eventUuid); continue; }
+          if (!pair.aliases.size) { reject(event, "call_link_conflicts_with_existing_lead"); continue; }
         }
         if (!original.leadId) {
           const previous = leads[index];
@@ -137,6 +145,11 @@ export async function POST(request: NextRequest) {
     }
     integrations.callflow = { ...connector, processedEventIds: [...processed].slice(-5000), callRecords: callRecords.slice(-20000), callOutcomes: callOutcomes.slice(-20000), lastSuccessfulSyncAt: new Date().toISOString() };
     if (acceptedEventIds.length) await saveAppState({ leads, integrations });
+    if (rejections.length) {
+      console.warn("CFL legacy sync rejected events", JSON.stringify({
+        account: reference(identity.userId), accepted: acceptedEventIds.length, rejections,
+      }));
+    }
     return NextResponse.json({ acceptedEventIds, failedEventIds, nextSyncCursor: Buffer.from(String(now)).toString("base64url"), serverTimestamp: new Date(now).toISOString() });
   } catch { return NextResponse.json({ error: "Could not process sync batch." }, { status: 400 }); }
 }
