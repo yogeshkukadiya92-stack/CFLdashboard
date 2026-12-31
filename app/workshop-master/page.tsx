@@ -25,6 +25,7 @@ import { MultiWorkshopOverlap } from "@/components/multi-workshop-overlap";
 import { normalizeCoreFieldRequirements } from "@/lib/builder-field-normalization";
 import { AlertCircle, Archive, ArrowDown, ArrowUp, BarChart3, Bold, CalendarDays, Check, CheckSquare, ChevronDown, Circle, Copy, Download, Edit3, ExternalLink, Eye, EyeOff, Files, Heading, Image, Italic, LayoutList, Link2, List, ListOrdered, Mail, MessageCircle, Monitor, Palette, PhoneCall, Plus, QrCode, RefreshCw, Route, Save, Search, Share2, Smartphone, Sparkles, Tag, Trash2, Type, Underline, Upload, UsersRound, X } from "lucide-react";
 import { readDashboardJson } from "@/lib/dashboard-read";
+import { allowsPartPayment, workshopRegistrationLinks, type RegistrationLinkConfig } from "@/lib/workshop-registration-link";
 import { hydrateLiveState, readLocalArray, readLocalObject, saveLiveState, saveLiveStateResult, writeLocalCache } from "@/lib/live-state";
 import { buildRegistrationUrl, normalizeBaseUrl } from "@/lib/registration-url";
 import { publicFormSlug } from "@/lib/public-slug";
@@ -112,28 +113,6 @@ type SavedWorkshopResponseView = {
   batchId?: string;
   search?: string;
 };
-type RegistrationLinkConfig = {
-  redirectUrl?: string;
-  redirectButtonText?: string;
-  utmSource?: string;
-  utmMedium?: string;
-  utmCampaign?: string;
-  batch?: string;
-  customBaseUrl?: string;
-  facilitator?: string;
-  fee?: number;
-  id?: string;
-  otpRequired?: boolean;
-  otpFallbackEnabled?: boolean;
-  paid?: boolean;
-  partPayment?: boolean;
-  publishUntil?: string;
-  published?: boolean;
-  slug?: string;
-  title?: string;
-  venue?: string;
-};
-
 const STORAGE_KEY = "cfl_workshop_master_records_v1";
 const REGISTRATION_STORAGE_KEY = "cfl_registrations_v1";
 const FORMS_STORAGE_KEY = "cfl_forms_v1";
@@ -763,6 +742,16 @@ export default function WorkshopMasterPage() {
     setEditingId(null);
   }
 
+  function changePartPaymentAmount(value: string) {
+    setMinimumPartPayment(value);
+    if (allowsPartPayment({ isPaid, minimumPartPayment: value })) setIsPartPaymentAllow(true);
+  }
+
+  function togglePartPayment(enabled: boolean) {
+    setIsPartPaymentAllow(enabled);
+    if (!enabled) setMinimumPartPayment("");
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (workshopSaveInFlight.current) return;
@@ -786,8 +775,13 @@ export default function WorkshopMasterPage() {
         ? records.map((item) => item.id === editingId ? record : item)
         : [record, ...records];
       const forms = buildSavedForms(record);
-      // One database update saves the workshop and its registration form together.
-      const result = await saveLiveStateResult({ workshops: nextRecords, forms });
+      const registrationLinks = workshopRegistrationLinks(
+        readLocalObject<Record<string, RegistrationLinkConfig>>(REGISTRATION_LINK_CONFIG_STORAGE_KEY),
+        registrationSlug(record),
+        record,
+        records.find(item => item.id === record.id)
+      );
+      const result = await saveLiveStateResult({ workshops: nextRecords, forms, registrationLinks });
       if (!result.ok) {
         setMessage(`Changes are not saved on the server. ${result.error}`);
         return;
@@ -818,7 +812,7 @@ export default function WorkshopMasterPage() {
     setIsPaid(record.isPaid);
     setBatch(record.batch ?? "");
     setFeesWithTax(record.feesWithTax ?? "");
-    setIsPartPaymentAllow(Boolean(record.isPartPaymentAllow));
+    setIsPartPaymentAllow(allowsPartPayment(record));
     setMinimumPartPayment(record.minimumPartPayment ?? "");
     setDiscountCodeEod(record.discountCodeEod ?? "");
     setDiscountType(record.discountType ?? "percent");
@@ -858,7 +852,7 @@ export default function WorkshopMasterPage() {
       setIsPaid(record.isPaid);
       setBatch(record.batch ?? "");
       setFeesWithTax(record.feesWithTax ?? "");
-      setIsPartPaymentAllow(Boolean(record.isPartPaymentAllow));
+      setIsPartPaymentAllow(allowsPartPayment(record));
       setMinimumPartPayment(record.minimumPartPayment ?? "");
       setDiscountCodeEod(record.discountCodeEod ?? "");
       setDiscountType(record.discountType ?? "percent");
@@ -1455,7 +1449,7 @@ export default function WorkshopMasterPage() {
       feesWithTax,
       id,
       isPaid,
-      isPartPaymentAllow,
+      isPartPaymentAllow: allowsPartPayment({ isPaid, isPartPaymentAllow, minimumPartPayment }),
       leadAssignmentRules: transferLeadToCrm ? leadAssignmentRules.map((rule, priority) => ({ ...rule, priority })) : [],
       maxOrderQty,
       pawSyncEnabled: connectPaw,
@@ -1464,7 +1458,7 @@ export default function WorkshopMasterPage() {
       mfwWorkshopEventId: mfwEnrollmentEnabled ? mfwWorkshopEventId : undefined,
       mfwWorkshopTitle: mfwEnrollmentEnabled ? mfwWorkshopTitle : undefined,
       minOrderQty,
-      minimumPartPayment,
+      minimumPartPayment: isPaid ? minimumPartPayment.trim() : "",
       name,
       orderQtyTitle,
       productGroup: group,
@@ -2166,12 +2160,12 @@ export default function WorkshopMasterPage() {
               <input className={inputClass} disabled={!isPaid} inputMode="numeric" onChange={(event) => setFeesWithTax(event.target.value)} placeholder="0" value={feesWithTax} />
             </label>
             <label className="flex min-h-[74px] items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700">
-              <input checked={isPartPaymentAllow} className="size-5 accent-indigo-600" disabled={!isPaid} onChange={(event) => setIsPartPaymentAllow(event.target.checked)} type="checkbox" />
+              <input checked={isPartPaymentAllow} className="size-5 accent-indigo-600" disabled={!isPaid} onChange={(event) => togglePartPayment(event.target.checked)} type="checkbox" />
               Is Part Payment Allow?
             </label>
             <label className="block">
               <span className="mb-2 block text-sm font-bold text-slate-600">Minimum Part Payment</span>
-              <input className={inputClass} disabled={!isPaid || !isPartPaymentAllow} inputMode="numeric" onChange={(event) => setMinimumPartPayment(event.target.value)} placeholder="0" value={minimumPartPayment} />
+              <input className={inputClass} disabled={!isPaid} inputMode="numeric" onChange={(event) => changePartPaymentAmount(event.target.value)} placeholder="0" value={minimumPartPayment} />
             </label>
             <label className="block">
               <span className="mb-2 block text-sm font-bold text-slate-600">Discount Code/EOD</span>
@@ -2355,8 +2349,8 @@ export default function WorkshopMasterPage() {
                     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                       <label className="block"><span className="mb-2 block text-sm font-bold text-slate-600">Batch</span><input className={inputClass} onChange={(event) => setBatch(event.target.value)} placeholder="Main Batch" value={batch} /></label>
                       <label className="block"><span className="mb-2 block text-sm font-bold text-slate-600">Fees With Tax</span><input className={inputClass} disabled={!isPaid} inputMode="numeric" onChange={(event) => setFeesWithTax(event.target.value)} placeholder="0" value={feesWithTax} /></label>
-                      <label className="flex min-h-[74px] items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700"><input checked={isPartPaymentAllow} className="size-5 accent-indigo-600" disabled={!isPaid} onChange={(event) => setIsPartPaymentAllow(event.target.checked)} type="checkbox" />Is Part Payment Allow?</label>
-                      <label className="block"><span className="mb-2 block text-sm font-bold text-slate-600">Minimum Part Payment</span><input className={inputClass} disabled={!isPaid || !isPartPaymentAllow} inputMode="numeric" onChange={(event) => setMinimumPartPayment(event.target.value)} placeholder="0" value={minimumPartPayment} /></label>
+                      <label className="flex min-h-[74px] items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700"><input checked={isPartPaymentAllow} className="size-5 accent-indigo-600" disabled={!isPaid} onChange={(event) => togglePartPayment(event.target.checked)} type="checkbox" />Is Part Payment Allow?</label>
+                      <label className="block"><span className="mb-2 block text-sm font-bold text-slate-600">Minimum Part Payment</span><input className={inputClass} disabled={!isPaid} inputMode="numeric" onChange={(event) => changePartPaymentAmount(event.target.value)} placeholder="0" value={minimumPartPayment} /></label>
                       <label className="block"><span className="mb-2 block text-sm font-bold text-slate-600">Discount Code/EOD</span><input className={inputClass} onChange={(event) => setDiscountCodeEod(event.target.value)} placeholder="DISCOUNT10" value={discountCodeEod} /></label>
                       <div><span className="mb-2 block text-sm font-bold text-slate-600">Discount Type</span><div className="flex min-h-[48px] items-center gap-4 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold"><label className="inline-flex items-center gap-2"><input checked={discountType === "percent"} className="accent-indigo-600" onChange={() => setDiscountType("percent")} type="radio" />%</label><label className="inline-flex items-center gap-2"><input checked={discountType === "flat"} className="accent-indigo-600" onChange={() => setDiscountType("flat")} type="radio" />Flat Amount</label></div></div>
                       <label className="block"><span className="mb-2 block text-sm font-bold text-slate-600">Discount Value</span><input className={inputClass} inputMode="numeric" onChange={(event) => setDiscountValue(event.target.value)} placeholder="0" value={discountValue} /></label>
