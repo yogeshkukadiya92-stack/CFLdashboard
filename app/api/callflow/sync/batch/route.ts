@@ -1,3 +1,4 @@
+import {testLogin,demoLead} from "@/lib/cfl-roster";
 import { createHash } from "node:crypto";
 import { leadView } from "@/lib/lead-identity";
 import { applyCentralSync } from "@/lib/central-app-sync";
@@ -19,13 +20,15 @@ export async function POST(request: NextRequest) {
     if (identity.sessionId) {
       if (identity.deviceId !== body.deviceId) return NextResponse.json({ error: "Session device mismatch." }, { status: 403 });
       if (events.length > 100) return NextResponse.json({ error: "Too many events." }, { status: 400 });
-      if (!identity.dashboard) return NextResponse.json(await applyCentralSync(identity, String(body.deviceId), events));
+      if (!identity.dashboard || testLogin(identity)) return NextResponse.json(await applyCentralSync(identity, String(body.deviceId), events));
     }
     const state = await getAppState();
     if (!state) return NextResponse.json({ error: "CRM database is unavailable." }, { status: 503 });
     const user = dashboardSalesUser(identity, state.salesTeamUsers as SalesTeamUser[]);
     if (!user) return NextResponse.json({ error: "Account is inactive." }, { status: 401 });
-    const assignee = dashboardAssignee(state.salesPeople, user);
+    const testing=testLogin(identity);
+    const assignee = testing?"":dashboardAssignee(state.salesPeople, user);
+    const owned=(lead:Lead)=>ownsAttendanceLead(lead,user.salesPersonId,assignee)&&(!testing||demoLead(lead.id,user.salesPersonId,lead.assignedSalesPersonId));
     const leads = [...state.leads] as Lead[];
     let central;
     if (identity.sessionId && identity.dashboard) {
@@ -54,7 +57,7 @@ export async function POST(request: NextRequest) {
       if (processed.has(event.eventUuid)) { acceptedEventIds.push(event.eventUuid); continue; }
       const payload = parseEventPayload(event);
       let leadId = event.entityType === "LEAD" ? event.entityId : String(payload.leadId || "");
-      let index = leads.findIndex((lead) => lead.id === leadId && ownsAttendanceLead(lead, user.salesPersonId, assignee));
+      let index = leads.findIndex((lead) => lead.id === leadId && owned(lead));
       if (event.entityType === "CALL" && payload.endedAt && !leadId) {
         // A system call-log entry can arrive without a lead id. Link it by normalized
         // phone number, preferring the caller's assigned copy when duplicates exist.
@@ -62,7 +65,7 @@ export async function POST(request: NextRequest) {
         const phoneMatches = callPhone
           ? leads.map((lead, leadIndex) => ({ lead, leadIndex })).filter(({ lead }) => normalizedCallPhone(lead.mobile) === callPhone)
           : [];
-        const assigned = phoneMatches.filter(({ lead }) => ownsAttendanceLead(lead, user.salesPersonId, assignee));
+        const assigned = phoneMatches.filter(({ lead }) => owned(lead));
         const customers = leadView(assigned.map(item => item.lead)).leads;
         const matched = customers.length === 1 ? assigned.find(item => item.lead.id === customers[0].id) : null;
         if (matched) { index = matched.leadIndex; leadId = matched.lead.id; }

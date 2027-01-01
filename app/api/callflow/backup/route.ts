@@ -1,3 +1,4 @@
+import {testLogin} from "@/lib/cfl-roster";
 import { NextRequest, NextResponse } from "next/server";
 import { readCallFlowBearer } from "@/lib/callflow-auth";
 import { readAccountBackup, writeAccountBackup } from "@/lib/callflow-account-backup";
@@ -19,6 +20,9 @@ export async function GET(request: NextRequest) {
   try {
     const identity = await backupIdentity(request);
     if (!identity) return NextResponse.json({error:"Unauthorized"},{status:401});
+    // Test logins restore verified CRM / membership history through sync only.
+    // Device backups can contain unrelated phone logs. Preserve them in place.
+    if(testLogin(identity))return NextResponse.json({schemaVersion:9,records:[],cursor:"0",hasMore:false},{headers:{"Cache-Control":"no-store"}});
     return NextResponse.json(await readAccountBackup(identity, request.nextUrl.searchParams.get("cursor")),{headers:{"Cache-Control":"no-store"}});
   } catch { return NextResponse.json({error:"Server backup could not be read. Retry shortly."},{status:503}); }
 }

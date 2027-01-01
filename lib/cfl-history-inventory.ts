@@ -1,3 +1,4 @@
+import { demoLead, historyScope } from "./cfl-roster.ts";
 import "server-only";
 import { readCallFlowUsers } from "./callflow-user-directory.ts";
 import { requirePlatformPool } from "./platform/database.ts";
@@ -68,7 +69,13 @@ export async function historyInventory() {
             ownsAttendanceLead(l, a.salesPersonId, name),
           )
         : [];
-      const ids = new Set(leads.map((l) => l.id));
+      const demo = a && historyScope(u.id, a.salesPersonId) === "test";
+      const eligible = demo
+        ? leads.filter((l) =>
+            demoLead(l.id, a.salesPersonId, l.assignedSalesPersonId),
+          )
+        : leads;
+      const ids = new Set(eligible.map((l) => l.id));
       const history = a
         ? calls.filter((c) => c.salespersonId === a.salesPersonId)
         : [];
@@ -81,10 +88,18 @@ export async function historyInventory() {
         verified,
         linked: !!a?.callFlow,
         leads: leads.length,
+        eligible:
+          a && historyScope(u.id, a.salesPersonId) === "test"
+            ? leads.filter((l) =>
+                demoLead(l.id, a.salesPersonId, l.assignedSalesPersonId),
+              ).length
+            : verified
+              ? leads.length
+              : 0,
         byName: leads.filter((l) => !l.assignedSalesPersonId).length,
-        tasks: leads.reduce((n, l) => n + (l.followUps?.length ?? 0), 0),
+        tasks: eligible.reduce((n, l) => n + (l.followUps?.length ?? 0), 0),
         calls: history.filter((c) => c.leadId && ids.has(c.leadId)).length,
-        standalone: history.filter((c) => !c.leadId).length,
+        standalone: demo ? 0 : history.filter((c) => !c.leadId).length,
         unmatched: history.filter((c) => c.leadId && !ids.has(c.leadId)).length,
         teams: teams
           .map((t) => [t.role, t.calls, t.leads, t.tasks].join("/"))

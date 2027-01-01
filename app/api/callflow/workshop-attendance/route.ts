@@ -1,3 +1,4 @@
+import {testLogin} from "@/lib/cfl-roster";
 import { NextRequest, NextResponse } from "next/server";
 import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
 import { dashboardAssignee } from "@/lib/callflow-linked-sync";
@@ -14,11 +15,12 @@ async function access(request: NextRequest): Promise<Access | null> {
   if (await verifyAuthToken(request.cookies.get(AUTH_COOKIE_NAME)?.value)) return { admin: true, userId: "admin", salesPersonId: "", name: "Dashboard admin" };
   const identity = await readCallFlowBearer(request);
   if (identity) {
+    if(testLogin(identity))return null;
     const person = dashboardProfile(identity);
     return person ? { ...person, admin: false, legacy: !identity.sessionId } : null;
   }
   const sales = await readSalesSession(request.cookies.get(SALES_SESSION_COOKIE)?.value);
-  if (!sales || !(sales.permissions.includes("sales_sessions") || sales.permissions.includes("lead_details"))) return null;
+  if (!sales || testLogin(sales) || !(sales.permissions.includes("sales_sessions") || sales.permissions.includes("lead_details"))) return null;
   const state = await getCrmDashboardState(false);
   const user = await activeSalesSessionUser(state?.salesTeamUsers, sales);
   return user ? { ...sales, admin: false, legacy: !user.callFlow } : null;

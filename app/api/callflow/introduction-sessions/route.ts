@@ -1,3 +1,4 @@
+import {testLogin} from "@/lib/cfl-roster";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAssignee } from "@/lib/callflow-linked-sync";
 import { dashboardProfile, dashboardSalesUser } from "@/lib/callflow-sales-link";
@@ -14,7 +15,7 @@ async function context(request: NextRequest) {
   const identity = await readCallFlowBearer(request);
   if (!identity) return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   // The CFL workshop records belong to the original dashboard, not arbitrary company tenants.
-  if (!dashboardProfile(identity)) return { error: NextResponse.json({ error: "Introduction sessions are not connected for this company workspace." }, { status: 409 }) };
+  if (testLogin(identity) || !dashboardProfile(identity)) return { error: NextResponse.json({ error: "Introduction sessions are not connected for this company workspace." }, { status: 409 }) };
   const state = await getAppState();
   if (!state) return { error: NextResponse.json({ error: "Database unavailable" }, { status: 503 }) };
   const user = dashboardSalesUser(identity, state.salesTeamUsers as SalesTeamUser[]);

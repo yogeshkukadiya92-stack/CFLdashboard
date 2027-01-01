@@ -95,20 +95,20 @@ export function preserveSources(raw: Lead[], edits: Lead[]) {
 }
 
 export function restoredCalls(leads: Lead[], records: import("./callflow-connector.ts").CallFlowCallRecord[],
-  salesperson: string, user: string, cursor: number) {
+  salesperson: string, user: string, cursor: number, includeStandalone = false) {
   const assigned = new Map(leads.map(row => [row.id,row]));
   const seen = new Set<string>();
   return records.flatMap(row => {
     const lead = assigned.get(row.leadId);
-    if (!lead || !row.id || seen.has(row.id) || row.salespersonId !== salesperson) return [];
+    if ((!lead && (!includeStandalone || row.leadId || !salesperson)) || !row.id || seen.has(row.id) || row.salespersonId !== salesperson) return [];
     const startedAt = Date.parse(row.startedAt);
     const endedAt = Date.parse(row.endedAt);
     if (!Number.isFinite(startedAt) || !Number.isFinite(endedAt) ||
-        Math.max(endedAt, Date.parse(lead.updatedAt || "") || 0) <= cursor) return [];
+        Math.max(endedAt, Date.parse(lead?.updatedAt || "") || 0) <= cursor) return [];
     seen.add(row.id);
     const seconds = Math.max(0, Math.trunc(Number(row.durationSeconds) || 0));
-    return [{id:row.id, serverId:row.id, leadId:lead.id, employeeId:user,
-      campaignId:lead.source || null, normalizedPhone:row.phone, direction:row.direction,
+    return [{id:row.id, serverId:row.id, leadId:lead?.id ?? null, employeeId:user,
+      campaignId:lead?.source || null, normalizedPhone:row.phone, direction:row.direction,
       startedAt, answeredAt:seconds ? Math.max(startedAt,endedAt-seconds*1000) : null,
       endedAt, failureReason:null, simSlot:row.simSlot ?? null, simLabel:row.simLabel ?? null,
       phoneAccountId:row.phoneAccountId ?? null}];

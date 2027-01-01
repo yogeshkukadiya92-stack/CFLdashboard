@@ -1,3 +1,6 @@
+import { readBinding,notePull } from "@/lib/cfl-history";
+import { testLogin,demoLead } from "@/lib/cfl-roster";
+import { historyPosition,legacyTime,markHistory,tagOwnedLead } from "@/lib/cfl-replay";
 import { restoredCalls } from "@/lib/lead-identity";
 import { importedCallHistory } from "@/lib/imported-call-history";
 import { centralChanges } from "@/lib/central-app-sync";
@@ -14,8 +17,20 @@ export async function GET(request: NextRequest) {
   const identity = await readCallFlowBearer(request);
   if (!identity) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const updatePolicy = { key: "android_update_policy", value: JSON.stringify({ minimumVersionCode: 46 }), updatedAt: 1797338885000 };
-  const position = request.nextUrl.searchParams.get("cursor");
+  const binding=await readBinding(identity);
+  const testing=testLogin(identity);
+  const previous=request.nextUrl.searchParams.get("cursor");
+  const position=binding?historyPosition(previous,binding):previous;
+  const tagConfig=binding?[{key:"cfl_dashboard_tag",value:binding.tag,updatedAt:binding.epoch}]:[];
   const central = identity.sessionId ? await centralChanges(identity, position) : null;
+  if(central && testing){
+    // These four logins have no CRM profile. Never merge a linked production feed.
+    if(binding)await notePull(binding);
+    return NextResponse.json({...central,
+      leads:binding?central.leads.map(l=>tagOwnedLead(l,binding)):central.leads,
+      nextCursor:binding?markHistory(central.nextCursor,binding,true):central.nextCursor,
+      appConfiguration:[...central.appConfiguration,...tagConfig,updatePolicy]});
+  }
   if (central && !identity.dashboard) {
     return NextResponse.json({ ...central, appConfiguration: [...central.appConfiguration, updatePolicy] });
   }
@@ -26,9 +41,13 @@ export async function GET(request: NextRequest) {
   if (!user) return NextResponse.json({ error: "Account is inactive." }, { status: 401 });
   const assignee = dashboardAssignee(state.salesPeople, user);
   const rawCursor = Buffer.from(position || "MA", "base64url").toString("utf8");
-  const cursor = central ? dashboardCursor(rawCursor, user) : Number(rawCursor.split("|")[0]) || 0;
-  const { assignedLeads, deletedLeadIds, deletedFollowUpIds } = callFlowLeadScope(state.leads as Lead[], user.salesPersonId, assignee);
-  const phoneCounts = (central ? assignedLeads : state.leads as Lead[]).reduce((counts, lead) => {
+  const cursor = binding ? legacyTime(position) : central ? dashboardCursor(rawCursor, user) : Number(rawCursor.split("|")[0]) || 0;
+  const source=state.leads as Lead[];
+  const scoped=callFlowLeadScope(source,user.salesPersonId,assignee);
+  const assignedLeads=testing?scoped.assignedLeads.filter(l=>demoLead(l.id,user.salesPersonId,l.assignedSalesPersonId)):scoped.assignedLeads;
+  const deletedLeadIds=testing?[]:scoped.deletedLeadIds;
+  const deletedFollowUpIds=testing?[]:scoped.deletedFollowUpIds;
+  const phoneCounts = (central || binding || testing ? assignedLeads : state.leads as Lead[]).reduce((counts, lead) => {
     const phone = lead.mobile.replace(/\D/g, "").slice(-10);
     if (phone) counts.set(phone, (counts.get(phone) || 0) + 1);
     return counts;
@@ -36,15 +55,15 @@ export async function GET(request: NextRequest) {
   const leads = assignedLeads.map((lead) => {
     const phone = lead.mobile.replace(/\D/g, "").slice(-10);
     const row = leadToCallFlow(lead, identity.userId, phoneCounts.get(phone) || 1);
-    return central ? { ...row, assignedUserId: identity.userId } : row;
+    return binding?tagOwnedLead(row,binding):central ? { ...row, assignedUserId: identity.userId } : row;
   }).filter((lead) => lead.updatedAt > cursor);
   const content = (state.integrations.callFlowContent || {}) as { announcements?: unknown[]; scripts?: unknown[]; updatedAt?: string };
   const contentUpdatedAt = Date.parse(content.updatedAt || "") || 0;
-  const appConfiguration = contentUpdatedAt > cursor ? [
+  const appConfiguration = !testing && contentUpdatedAt > cursor ? [
     { key: "team_announcements", value: JSON.stringify(content.announcements || []), updatedAt: contentUpdatedAt },
     { key: "call_scripts", value: JSON.stringify(content.scripts || []), updatedAt: contentUpdatedAt },
   ] : [];
-  appConfiguration.push(updatePolicy);
+  appConfiguration.push(...tagConfig,updatePolicy);
   const followUps = assignedLeads.flatMap((lead) => (lead.followUps || []).map((item) => ({
     id: item.id, leadId: lead.id, scheduledAt: Date.parse(item.dueAt) || now, note: item.note || null,
     priority: 1, assignedTo: identity.userId, type: item.type.toUpperCase(), status: item.completed ? "COMPLETED" : "PENDING",
@@ -53,7 +72,8 @@ export async function GET(request: NextRequest) {
   })));
   const allowedLeadIds = new Set(assignedLeads.map(lead => lead.id));
   const imported = (await importedCallHistory(user.salesPersonId, cursor))
-    .filter(record => !central || allowedLeadIds.has(record.leadId));
+    .filter(record => record.salespersonId===user.salesPersonId && (allowedLeadIds.has(record.leadId) ||
+      (!testing && (binding ? !record.leadId : !central))));
   const externalCalls = imported.map(record => ({
     id: record.id, serverId: record.id, leadId: allowedLeadIds.has(record.leadId) ? record.leadId : null,
     employeeId: identity.userId, campaignId: null, normalizedPhone: "+91" + record.phone,
@@ -64,7 +84,7 @@ export async function GET(request: NextRequest) {
   // of a stored ID and keeps offline edits on the original source lead.
   const records = (state.integrations.callflow as {callRecords?: import("@/lib/callflow-connector").CallFlowCallRecord[]} | undefined)?.callRecords;
   const nativeCalls = restoredCalls(assignedLeads, Array.isArray(records) ? records : [],
-    user.salesPersonId, identity.userId, central || rawCursor.endsWith("|calls1") ? cursor : 0);
+    user.salesPersonId, identity.userId, central || binding || rawCursor.endsWith("|calls1") ? cursor : 0, !!binding && !testing);
   const importedIds = new Set(externalCalls.map(row => row.id));
   const calls = [...externalCalls, ...nativeCalls.filter(row => !importedIds.has(row.id))];
   const notes = imported.flatMap(record => record.note && allowedLeadIds.has(record.leadId) ? [{
@@ -82,6 +102,7 @@ export async function GET(request: NextRequest) {
     ({ id, code: id.toUpperCase(), name, sortOrder, active: true }));
   const dispositions = central && cursor ? [] : callFlowDispositions.map(([id, code, name, requiresNote, requiresFollowUp, targetStageId], sortOrder) =>
     ({ id, code, name, icon: null, sortOrder, active: true, requiresNote, requiresFollowUp, targetStageId }));
+  if(binding)await notePull(binding);
   return NextResponse.json({
     ...central,
     leads: [...(central?.leads ?? []), ...leads],
@@ -94,7 +115,7 @@ export async function GET(request: NextRequest) {
     appConfiguration: [...(central?.appConfiguration ?? []), ...appConfiguration],
     deletedLeadIds: [...(central?.deletedLeadIds ?? []), ...deletedLeadIds],
     deletedFollowUpIds: [...(central?.deletedFollowUpIds ?? []), ...deletedFollowUpIds],
-    nextCursor: central ? withDashboardCursor(central.nextCursor, user, now) : Buffer.from(String(now) + "|calls1").toString("base64url"),
+    nextCursor: binding ? markHistory(Buffer.from(String(now)).toString("base64url"),binding,false) : central ? withDashboardCursor(central.nextCursor, user, now) : Buffer.from(String(now) + "|calls1").toString("base64url"),
     serverTimestamp: new Date(now).toISOString(),
   });
 }

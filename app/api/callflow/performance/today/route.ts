@@ -1,3 +1,4 @@
+import {testLogin,demoLead} from "@/lib/cfl-roster";
 import { personalApp } from "@/lib/personal-app";
 import { NextRequest, NextResponse } from "next/server";
 import { ownsAttendanceLead } from "@/lib/callflow-attendance";
@@ -27,16 +28,17 @@ export async function GET(request: NextRequest) {
   if (!person) return NextResponse.json({ error: "Salesperson profile not found" }, { status: 404 });
   const connector = (state.integrations?.callflow && typeof state.integrations.callflow === "object" ? state.integrations.callflow : {}) as { callRecords?: unknown };
   const today = indiaDay.format(new Date());
+  const testing=testLogin(identity);
   const records = (Array.isArray(connector.callRecords) ? connector.callRecords : []) as CallFlowCallRecord[];
-  const selected = records.filter((record) => record.salespersonId === profile.salesPersonId && indiaDay.format(new Date(record.startedAt)) === today);
+  const selected = records.filter((record) => (!testing || demoLead(record.leadId||"",profile.salesPersonId,record.salespersonId)) && record.salespersonId === profile.salesPersonId && indiaDay.format(new Date(record.startedAt)) === today);
   const summary = callSummary(selected);
   const converted = new Set(selected.filter((record) => record.outcome.toUpperCase() === "CONVERTED").map((record) => record.leadId)).size;
   const assignee = dashboardAssignee(people, user);
   const now = Date.now();
-  const followUpsDue = ((Array.isArray(state.leads) ? state.leads : []) as Lead[]).filter((lead) => ownsAttendanceLead(lead, profile.salesPersonId, assignee) && Boolean(lead.nextFollowUp) && Date.parse(lead.nextFollowUp) <= now && lead.stage !== "Won" && lead.stage !== "Lost").length;
+  const followUpsDue = ((Array.isArray(state.leads) ? state.leads : []) as Lead[]).filter((lead) => (!testing || demoLead(lead.id,profile.salesPersonId,lead.assignedSalesPersonId)) && ownsAttendanceLead(lead, profile.salesPersonId, assignee) && Boolean(lead.nextFollowUp) && Date.parse(lead.nextFollowUp) <= now && lead.stage !== "Won" && lead.stage !== "Lost").length;
   const callTarget = Math.max(1, Number(person.dailyCallTarget) || 50);
   const connectedTarget = Math.max(1, Number(person.dailyConnectedTarget) || 20);
-  const board = leaderboardRows(records.filter((record) => indiaDay.format(new Date(record.startedAt)) === today), people.filter((item) => item.isActive !== false));
+  const board = testing ? [] : leaderboardRows(records.filter((record) => indiaDay.format(new Date(record.startedAt)) === today), people.filter((item) => item.isActive !== false));
   const rank = board.find((item) => item.id === profile.salesPersonId)?.rank || board.length;
   return NextResponse.json({ date: today, callTarget, connectedTarget, calls: summary.total, connected: summary.connected, connectionRate: summary.connectionRate, talkTimeSeconds: summary.totalTalkSeconds, conversions: converted, followUpsDue, callTargetPercent: Math.min(100, Math.round(summary.total / callTarget * 100)), connectedTargetPercent: Math.min(100, Math.round(summary.connected / connectedTarget * 100)), leaderboardRank: rank, leaderboardSize: board.length });
 }
