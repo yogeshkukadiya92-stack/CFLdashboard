@@ -19,7 +19,7 @@ if (process.env.CFL_STANDALONE === '1') {
 }
 let stopping=false;
 let failures=[];
-for(let i=0;i<workers;i++)cluster.fork();
+for(let i=0;i<workers;i++)cluster.fork({CFL_MOBILE_ROLLOUT:i===0?'1':'0'});
 console.log(`CFL server: ${workers} web processes`);
 cluster.on('exit',(_worker,code,signal)=>{
  if(stopping)return;

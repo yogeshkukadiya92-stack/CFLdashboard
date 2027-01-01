@@ -2,6 +2,9 @@ import { preserveLeadOwners } from "./lead-owner-merge.ts";
 import { registrationPhoneKey } from "./phone-number.ts";
 import { reconcileSalesPeople } from "./sales-person-reconciliation.ts";
 import { Pool, type PoolClient, type QueryResult } from "pg";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+export const rolloutDatabase = new AsyncLocalStorage<Pool>();
 
 let pool: Pool | null = null;
 let registrationRecordsPromise: Promise<boolean> | null = null;
@@ -57,6 +60,8 @@ export function getPoolMax(name: "DB_POOL_MAX" | "REGISTRATION_DB_POOL_MAX") {
 }
 
 export function getDbPool() {
+  const isolated = rolloutDatabase.getStore();
+  if (isolated) return isolated;
   if (!process.env.DATABASE_URL) {
     return null;
   }
@@ -79,6 +84,7 @@ let registrationPool: Pool | null = null;
 // Reserve connections for submissions so admin exports and CRM work cannot
 // occupy every connection in the application's shared pool. Both use PRIMARY.
 export function getRegistrationDbPool() {
+  if (rolloutDatabase.getStore()) throw new Error("Rollout checks cannot use the registration pool.");
   if (!process.env.DATABASE_URL) return null;
   if (!registrationPool) {
     registrationPool = new Pool({
@@ -362,6 +368,7 @@ export async function beginPersistenceTransaction<Row extends Record<string, unk
 let analyticsTablePromise: Promise<unknown> | null = null;
 
 export async function ensureFormAnalyticsTable() {
+  if (rolloutDatabase.getStore()) return;
   const database = getDbPool();
   if (!database) return;
   if (!analyticsTablePromise) {
