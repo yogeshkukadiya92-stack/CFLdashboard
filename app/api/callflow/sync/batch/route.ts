@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { leadView } from "@/lib/lead-identity";
 import { applyCentralSync } from "@/lib/central-app-sync";
 import { ownsAttendanceLead } from "@/lib/callflow-attendance";
+import { dashboardAssignee, partitionSyncEvents } from "@/lib/callflow-linked-sync";
+import { dashboardSalesUser } from "@/lib/callflow-sales-link";
 import { NextRequest, NextResponse } from "next/server";
 import { readCallFlowBearer } from "@/lib/callflow-auth";
 import { applyCallFlowEvent, normalizedCallPhone, parseEventPayload, type CallFlowCallRecord, type CallFlowEvent } from "@/lib/callflow-connector";
@@ -13,17 +15,26 @@ export async function POST(request: NextRequest) {
   if (!identity) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const body = await request.json() as { deviceId?: string; events?: CallFlowEvent[] };
+    let events = Array.isArray(body.events) ? body.events : [];
     if (identity.sessionId) {
       if (identity.deviceId !== body.deviceId) return NextResponse.json({ error: "Session device mismatch." }, { status: 403 });
-      return NextResponse.json(await applyCentralSync(identity, String(body.deviceId), Array.isArray(body.events) ? body.events : []));
+      if (events.length > 100) return NextResponse.json({ error: "Too many events." }, { status: 400 });
+      if (!identity.dashboard) return NextResponse.json(await applyCentralSync(identity, String(body.deviceId), events));
     }
-    const events = Array.isArray(body.events) ? body.events.slice(0, 100) : [];
     const state = await getAppState();
     if (!state) return NextResponse.json({ error: "CRM database is unavailable." }, { status: 503 });
-    const user = (state.salesTeamUsers as SalesTeamUser[]).find((item) => item.id === identity.userId && item.active);
+    const user = dashboardSalesUser(identity, state.salesTeamUsers as SalesTeamUser[]);
     if (!user) return NextResponse.json({ error: "Account is inactive." }, { status: 401 });
-    const person = (state.salesPeople as Array<{ id?: string; name?: string }>).find((item) => item.id === identity.salesPersonId);
-    const assignee = person?.name || user.name;
+    const assignee = dashboardAssignee(state.salesPeople, user);
+    const leads = [...state.leads] as Lead[];
+    let central;
+    if (identity.sessionId && identity.dashboard) {
+      const split = partitionSyncEvents(events, new Set(leads.map(lead => lead.id)), identity.dashboard.managed);
+      // Validate company membership, billing and device even on dashboard-only batches.
+      central = await applyCentralSync(identity, String(body.deviceId), split.central);
+      if (!split.dashboard.length) return NextResponse.json(central);
+      events = split.dashboard;
+    }
     const integrations = { ...(state.integrations || {}) } as Record<string, unknown>;
     const connector = (integrations.callflow && typeof integrations.callflow === "object" ? integrations.callflow : {}) as Record<string, unknown>;
     const processed = new Set(Array.isArray(connector.processedEventIds) ? connector.processedEventIds.map(String) : []);
@@ -38,21 +49,20 @@ export async function POST(request: NextRequest) {
       rejections.push({ event: reference(event.eventUuid), reason });
     };
     const now = Date.now();
-    let leads = [...state.leads] as Lead[];
-    for (const event of events) {
+    for (const event of events.slice(0, 100)) {
       if (!event?.eventUuid || !event.entityId) { if (event) reject(event, "missing_event_or_entity_id"); continue; }
       if (processed.has(event.eventUuid)) { acceptedEventIds.push(event.eventUuid); continue; }
       const payload = parseEventPayload(event);
       let leadId = event.entityType === "LEAD" ? event.entityId : String(payload.leadId || "");
-      let index = leads.findIndex((lead) => lead.id === leadId && ownsAttendanceLead(lead, identity.salesPersonId, assignee));
-      if (event.entityType === "CALL" && payload.endedAt) {
+      let index = leads.findIndex((lead) => lead.id === leadId && ownsAttendanceLead(lead, user.salesPersonId, assignee));
+      if (event.entityType === "CALL" && payload.endedAt && !leadId) {
         // A system call-log entry can arrive without a lead id. Link it by normalized
         // phone number, preferring the caller's assigned copy when duplicates exist.
         const callPhone = normalizedCallPhone(payload.phone);
         const phoneMatches = callPhone
           ? leads.map((lead, leadIndex) => ({ lead, leadIndex })).filter(({ lead }) => normalizedCallPhone(lead.mobile) === callPhone)
           : [];
-        const assigned = phoneMatches.filter(({ lead }) => ownsAttendanceLead(lead, identity.salesPersonId, assignee));
+        const assigned = phoneMatches.filter(({ lead }) => ownsAttendanceLead(lead, user.salesPersonId, assignee));
         const customers = leadView(assigned.map(item => item.lead)).leads;
         const matched = customers.length === 1 ? assigned.find(item => item.lead.id === customers[0].id) : null;
         if (matched) { index = matched.leadIndex; leadId = matched.lead.id; }
@@ -64,7 +74,7 @@ export async function POST(request: NextRequest) {
           const startedAtMs = Number(payload.startedAt) || now;
           callRecords.push({
             id: String(payload.callId || event.entityId), eventUuid: event.eventUuid, leadId: "", leadName: "Unknown number",
-            salespersonId: identity.salesPersonId, salespersonName: user.name, campaign: "Unassigned",
+            salespersonId: user.salesPersonId, salespersonName: user.name, campaign: "Unassigned",
             phone: String(payload.phone || "Unknown"), direction,
             startedAt: new Date(startedAtMs).toISOString(), endedAt: new Date(Number(payload.endedAt) || now).toISOString(),
             durationSeconds, connected: durationSeconds > 0,
@@ -79,7 +89,7 @@ export async function POST(request: NextRequest) {
       }
       if (index < 0) { reject(event, "lead_missing_or_not_assigned"); continue; }
       if (event.entityType === "CALL" && event.operation === "UPDATE" && payload.leadId && !payload.endedAt) {
-        const recordIndex = callRecords.findIndex((record) => record.salespersonId === identity.salesPersonId && record.id === String(payload.callId || event.entityId));
+        const recordIndex = callRecords.findIndex((record) => record.salespersonId === user.salesPersonId && record.id === String(payload.callId || event.entityId));
         if (recordIndex < 0) { reject(event, "call_record_missing"); continue; }
         const original = callRecords[recordIndex];
         if (original.leadId && original.leadId !== leadId) {
@@ -100,7 +110,7 @@ export async function POST(request: NextRequest) {
           leadId,
           leadName: leads[index].name,
           campaign: leads[index].source || "Unknown",
-          salespersonId: identity.salesPersonId,
+          salespersonId: user.salesPersonId,
           salespersonName: user.name,
         };
         processed.add(event.eventUuid); acceptedEventIds.push(event.eventUuid); continue;
@@ -111,13 +121,13 @@ export async function POST(request: NextRequest) {
       if (event.entityType === "CALL" && payload.endedAt) {
         const durationSeconds = Math.max(0, Number(payload.durationSeconds) || 0);
         const startedAtMs = Number(payload.startedAt) || now;
-        const recentOutcome = [...callOutcomes].reverse().find((item) => item.callId === String(payload.callId || event.entityId) && (!item.salespersonId || item.salespersonId === identity.salesPersonId));
-        const existingIndex = callRecords.findIndex((record) => record.id === String(payload.callId || event.entityId) && record.salespersonId === identity.salesPersonId);
+        const recentOutcome = [...callOutcomes].reverse().find((item) => item.callId === String(payload.callId || event.entityId) && item.leadId === leadId && (!item.salespersonId || item.salespersonId === user.salesPersonId));
+        const existingIndex = callRecords.findIndex((record) => record.id === String(payload.callId || event.entityId) && record.salespersonId === user.salesPersonId);
         const existing = callRecords[existingIndex];
         const record: CallFlowCallRecord = {
           ...existing,
           id: String(payload.callId || event.entityId), eventUuid: event.eventUuid, leadId, leadName: leads[index].name,
-          salespersonId: identity.salesPersonId, salespersonName: user.name, campaign: leads[index].source || "Unknown",
+          salespersonId: user.salesPersonId, salespersonName: user.name, campaign: leads[index].source || "Unknown",
           phone: String(payload.phone || leads[index].mobile), direction: String(payload.direction).toUpperCase() === "INCOMING" ? "INCOMING" : "OUTGOING",
           startedAt: new Date(startedAtMs).toISOString(), endedAt: new Date(Number(payload.endedAt) || now).toISOString(),
           durationSeconds, connected: durationSeconds > 0, outcome: recentOutcome?.outcome || existing?.outcome || (durationSeconds > 0 ? "Connected" : String(payload.direction).toUpperCase() === "INCOMING" ? "Missed" : "Not connected"),
@@ -134,8 +144,8 @@ export async function POST(request: NextRequest) {
         const callId = String(payload.callId || "");
         const outcome = String(payload.dispositionCode || payload.dispositionId || "Completed").replaceAll("_", " ");
         const note = String(payload.note || "").trim();
-        callOutcomes.push({ callId, leadId, outcome, note, salespersonId: identity.salesPersonId, at: new Date(Number(payload.createdAt) || now).toISOString() });
-        const recordIndex = callRecords.findIndex((record) => record.salespersonId === identity.salesPersonId && record.id === callId);
+        callOutcomes.push({ callId, leadId, outcome, note, salespersonId: user.salesPersonId, at: new Date(Number(payload.createdAt) || now).toISOString() });
+        const recordIndex = callRecords.findIndex((record) => record.salespersonId === user.salesPersonId && record.id === callId && record.leadId === leadId);
         if (recordIndex >= 0) callRecords[recordIndex] = {
           ...callRecords[recordIndex],
           outcome, note,
@@ -150,6 +160,11 @@ export async function POST(request: NextRequest) {
         account: reference(identity.userId), accepted: acceptedEventIds.length, rejections,
       }));
     }
-    return NextResponse.json({ acceptedEventIds, failedEventIds, nextSyncCursor: Buffer.from(String(now)).toString("base64url"), serverTimestamp: new Date(now).toISOString() });
+    return NextResponse.json({
+      acceptedEventIds: [...(central?.acceptedEventIds ?? []), ...acceptedEventIds],
+      failedEventIds: [...(central?.failedEventIds ?? []), ...failedEventIds],
+      nextSyncCursor: central?.nextSyncCursor ?? Buffer.from(String(now)).toString("base64url"),
+      serverTimestamp: new Date(now).toISOString(),
+    });
   } catch { return NextResponse.json({ error: "Could not process sync batch." }, { status: 400 }); }
 }

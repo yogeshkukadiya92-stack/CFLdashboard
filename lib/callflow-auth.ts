@@ -8,6 +8,8 @@ export type CallFlowIdentity = {
   tenantId?: string;
   sessionId?: string;
   deviceId?: string;
+  // Resolved from the current session on every request. Never taken from the token.
+  dashboard?: { userId: string; salesPersonId: string; managed: boolean };
 };
 
 type TokenPayload = CallFlowIdentity & { type: "access" | "refresh"; exp: number };
@@ -45,6 +47,6 @@ export async function readCallFlowBearer(request: NextRequest) {
   const identity = readCallFlowToken(header.match(/^Bearer\s+(.+)$/i)?.[1], "access");
   if (!identity) return null;
   if (!identity.sessionId) return identity;
-  const { centralSessionIsActive } = await import("./callflow-central-session.ts");
-  return await centralSessionIsActive(identity) ? identity : null;
+  const { resolveCentralSession } = await import("./callflow-central-session.ts");
+  return resolveCentralSession(identity);
 }

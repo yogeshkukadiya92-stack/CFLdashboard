@@ -3,13 +3,13 @@ import { AUTH_COOKIE_NAME, verifyAuthToken, getAdminName } from "@/lib/auth";
 import { readSalesSession, SALES_SESSION_COOKIE } from "@/lib/sales-session";
 import { getDbPool, getCrmDashboardState } from "@/lib/db";
 import { cleanNoteFields } from "@/lib/crm-note-fields";
-import type { SalesTeamUser } from "@/lib/types";
+import { activeSalesSessionUser } from "@/lib/sales-login";
 async function identity(request: NextRequest) {
   if (await verifyAuthToken(request.cookies.get(AUTH_COOKIE_NAME)?.value)) return { id: "admin", name: getAdminName(), admin: true };
   const session = await readSalesSession(request.cookies.get(SALES_SESSION_COOKIE)?.value);
   if (!session || !session.permissions.some(permission => permission === "crm_today" || permission === "lead_details")) return null;
   const state = await getCrmDashboardState(false);
-  const user = (state?.salesTeamUsers as SalesTeamUser[] | undefined)?.find(u => u.id === session.userId && u.active);
+  const user = await activeSalesSessionUser(state?.salesTeamUsers, session);
   return user ? { id: session.userId, name: session.name, admin: false } : null;
 }
 async function database() {

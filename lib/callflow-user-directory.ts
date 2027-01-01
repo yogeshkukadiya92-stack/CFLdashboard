@@ -47,7 +47,7 @@ function legacyDirectorySql(tables: Tables) {
         nullif(trim(u->>'email'), '') AS email, u->'active' = 'true'::jsonb AS active
       FROM state, jsonb_array_elements(CASE WHEN jsonb_typeof(sales_team_users) = 'array'
         THEN sales_team_users ELSE '[]'::jsonb END) u
-      WHERE nullif(trim(u->>'id'), '') IS NOT NULL
+      WHERE nullif(trim(u->>'id'), '') IS NOT NULL AND u->'callFlow' IS NULL
     ), history AS (
       SELECT CASE WHEN kind = 'devices' THEN item->>'userId' END AS id,
         CASE WHEN kind <> 'devices' THEN item->>'salespersonId' END AS person,

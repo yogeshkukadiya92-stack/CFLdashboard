@@ -23,19 +23,19 @@ export async function POST(request: Request) {
     const account = await pool.query<{ mobile: string }>(
       `SELECT u->>'mobile' AS mobile FROM app_state,
          jsonb_array_elements(sales_team_users) u
-         WHERE id = 1 AND u->>'id' = $1 AND u->'active' = 'true'::jsonb`, [userId],
+         WHERE id = 1 AND u->>'id' = $1 AND u->'callFlow' IS NULL AND u->'active' = 'true'::jsonb`, [userId],
     );
     const mobile = account.rows.length === 1 ? account.rows[0].mobile : null;
     if (!mobile) return new Response(null, { status: 404, headers });
     const hash = hashSalesPassword(password, mobile);
     const updated = await pool.query(
       `UPDATE app_state SET sales_team_users = (
-         SELECT jsonb_agg(CASE WHEN u->>'id' = $1 AND u->>'mobile' = $2 AND u->'active' = 'true'::jsonb
+         SELECT jsonb_agg(CASE WHEN u->>'id' = $1 AND u->'callFlow' IS NULL AND u->>'mobile' = $2 AND u->'active' = 'true'::jsonb
            THEN u || jsonb_build_object('passwordHash', $3::text, 'updatedAt', $4::text) ELSE u END ORDER BY ord)
          FROM jsonb_array_elements(sales_team_users) WITH ORDINALITY AS accounts(u, ord)
        ) WHERE id = 1 AND 1 = (
          SELECT count(*) FROM jsonb_array_elements(sales_team_users) u
-         WHERE u->>'id' = $1 AND u->>'mobile' = $2 AND u->'active' = 'true'::jsonb
+         WHERE u->>'id' = $1 AND u->'callFlow' IS NULL AND u->>'mobile' = $2 AND u->'active' = 'true'::jsonb
        )`, [userId, mobile, hash, new Date().toISOString()],
     );
     return new Response(null, { status: updated.rowCount === 1 ? 204 : 404, headers });

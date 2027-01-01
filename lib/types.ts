@@ -44,6 +44,8 @@ export interface LeadFollowUp {
 }
 
 export interface SalesTeamUser {
+  // Server-side link. Linked logins use CallFlow's credential exclusively.
+  callFlow?: { userId: string; tenantId: string; membershipId: string; managed: boolean };
   id: string;
   salesPersonId: string;
   name: string;

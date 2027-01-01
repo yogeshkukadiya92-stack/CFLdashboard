@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { dashboardAssignee } from "@/lib/callflow-linked-sync";
+import { dashboardProfile, dashboardSalesUser } from "@/lib/callflow-sales-link";
+import { ownsAttendanceLead } from "@/lib/callflow-attendance";
 import { readCallFlowBearer } from "@/lib/callflow-auth";
 import { introductionStatuses } from "@/lib/introduction-statuses";
 import { introductionInvitations } from "@/lib/introduction-invitations";
 import { getAppState, getDbPool } from "@/lib/db";
-import type { Lead, RegistrationEntry, RegistrationConfirmationStatus } from "@/lib/types";
+import type { Lead, RegistrationEntry, RegistrationConfirmationStatus, SalesTeamUser } from "@/lib/types";
 
 const phone = (value: string) => value.replace(/\D/g, "").slice(-10);
 
@@ -11,13 +14,13 @@ async function context(request: NextRequest) {
   const identity = await readCallFlowBearer(request);
   if (!identity) return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   // The CFL workshop records belong to the original dashboard, not arbitrary company tenants.
-  if ("sessionId" in identity && identity.sessionId) return { error: NextResponse.json({ error: "Introduction sessions are not connected for this company workspace." }, { status: 409 }) };
+  if (!dashboardProfile(identity)) return { error: NextResponse.json({ error: "Introduction sessions are not connected for this company workspace." }, { status: 409 }) };
   const state = await getAppState();
   if (!state) return { error: NextResponse.json({ error: "Database unavailable" }, { status: 503 }) };
-  const user = (state.salesTeamUsers as Array<{ id: string; active: boolean }>).find(user => user.id === identity.userId && user.active);
+  const user = dashboardSalesUser(identity, state.salesTeamUsers as SalesTeamUser[]);
   if (!user) return { error: NextResponse.json({ error: "Account inactive" }, { status: 401 }) };
-  const person = (state.salesPeople as Array<{ id: string; name: string }>).find(person => person.id === identity.salesPersonId);
-  const leads = (state.leads as Lead[]).filter(lead => lead.assignedSalesPersonId === identity.salesPersonId || lead.assignedTo === (person?.name || identity.name));
+  const assignee = dashboardAssignee(state.salesPeople, user);
+  const leads = (state.leads as Lead[]).filter(lead => ownsAttendanceLead(lead, user.salesPersonId, assignee));
   return { identity, state, leads };
 }
 

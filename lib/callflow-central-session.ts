@@ -1,4 +1,6 @@
 import "server-only";
+import { dashboardLinkForSession } from "./callflow-sales-link.ts";
+import { callFlowMobile } from "./callflow-mobile.ts";
 import { mobileMembership } from "./mobile-membership.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createCallFlowToken, type CallFlowIdentity } from "./callflow-auth.ts";
@@ -30,7 +32,7 @@ function normalizeDevice(input: MobileDeviceInput) {
 
 export async function loginCentralAccount(identityValue: string, password: string, deviceInput: MobileDeviceInput, verifiedSupabaseId?: string): Promise<CentralTokenResponse | null> {
   const identity = identityValue.trim().toLowerCase();
-  const mobile = identity.includes("@") ? "" : identity.replace(/\D/g, "").slice(-10);
+  const mobile = callFlowMobile(identity) || "";
   const client = await requirePlatformPool().connect();
   try {
     await client.query("BEGIN");
@@ -41,7 +43,7 @@ export async function loginCentralAccount(identityValue: string, password: strin
       FROM callflow_users users
       JOIN callflow_memberships membership ON membership.user_id = users.id AND membership.status = 'active'
       JOIN callflow_companies company ON company.id = membership.tenant_id
-      WHERE (users.email_normalized = $1 OR ($2 <> '' AND right(users.mobile_normalized, 10) = $2))
+      WHERE (users.email_normalized = $1 OR ($2 <> '' AND users.mobile_normalized IN ($2, '91' || $2, '0' || $2)))
       ORDER BY membership.created_at DESC LIMIT 1 FOR UPDATE OF users, membership
     `, [identity, mobile]);
     const row = account.rows[0];
@@ -90,19 +92,28 @@ export async function refreshCentralSession(refreshToken: string): Promise<Centr
 }
 
 export async function centralSessionIsActive(identity: CallFlowIdentity) {
-  if (!identity.sessionId || !identity.tenantId) return true;
+  return Boolean(await resolveCentralSession(identity));
+}
+
+export async function resolveCentralSession(identity: CallFlowIdentity): Promise<CallFlowIdentity | null> {
+  if (!identity.sessionId || !identity.tenantId) return null;
   const client = await requirePlatformPool().connect();
   try {
     await client.query("BEGIN");
     await client.query("SELECT set_config('callflow.tenant_id', $1, true)", [identity.tenantId]);
-    const result = await client.query(`SELECT 1 FROM callflow_user_sessions session
+    const result = await client.query(`SELECT membership.id, membership.role, users.mobile_normalized,
+      to_regclass('public.app_state') IS NOT NULL AS crm
+    FROM callflow_user_sessions session
     JOIN callflow_memberships membership ON membership.tenant_id = session.tenant_id AND membership.user_id = session.user_id
     JOIN callflow_companies company ON company.id = session.tenant_id
     JOIN callflow_users users ON users.id = session.user_id
     WHERE session.id = $1 AND session.tenant_id = $2 AND session.user_id = $3 AND session.revoked_at IS NULL
       AND session.expires_at > NOW() AND membership.status = 'active' AND company.status = 'active' AND users.status = 'active'`, [identity.sessionId, identity.tenantId, identity.userId]);
+    const row = result.rows[0];
+    const dashboard = row?.crm && row.role === "salesperson"
+      ? await dashboardLinkForSession(client, identity, row.id, row.mobile_normalized) : undefined;
     await client.query("COMMIT");
-    return Boolean(result.rowCount);
+    return row ? { ...identity, dashboard } : null;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;

@@ -1,5 +1,6 @@
 import { personalApp } from "@/lib/personal-app";
 import { NextRequest, NextResponse } from "next/server";
+import { dashboardProfile } from "@/lib/callflow-sales-link";
 import { readCallFlowBearer } from "@/lib/callflow-auth";
 import type { CallFlowCallRecord } from "@/lib/callflow-connector";
 import { getAppState } from "@/lib/db";
@@ -10,7 +11,8 @@ const indiaDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", ye
 export async function GET(request: NextRequest) {
   const identity = await readCallFlowBearer(request);
   if (!identity) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (identity.sessionId) return NextResponse.json(await personalApp(identity,"shifts"));
+  const profile = dashboardProfile(identity);
+  if (!profile) return NextResponse.json(await personalApp(identity,"shifts"));
   const state = await getAppState();
   if (!state) return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
   const connector = (state.integrations?.callflow && typeof state.integrations.callflow === "object" ? state.integrations.callflow : {}) as { callRecords?: unknown; shiftEvents?: unknown };
@@ -18,8 +20,8 @@ export async function GET(request: NextRequest) {
   const records = (Array.isArray(connector.callRecords) ? connector.callRecords : []) as CallFlowCallRecord[];
   const today = indiaDay.format(new Date());
   const days = Array.from({ length: 7 }, (_, offset) => { const date = new Date(); date.setDate(date.getDate() - offset); return indiaDay.format(date); }).reverse();
-  const rows = days.map((date) => shiftRow(date, identity.salesPersonId, events, records));
-  const todayRow = rows.find((row) => row.date === today) || shiftRow(today, identity.salesPersonId, events, records);
+  const rows = days.map((date) => shiftRow(date, profile.salesPersonId, events, records));
+  const todayRow = rows.find((row) => row.date === today) || shiftRow(today, profile.salesPersonId, events, records);
   return NextResponse.json({ today: todayRow, last7Days: rows, totalActiveSeconds: rows.reduce((sum, row) => sum + row.activeSeconds, 0), totalCalls: rows.reduce((sum, row) => sum + row.calls, 0) });
 }
 

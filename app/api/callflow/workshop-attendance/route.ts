@@ -1,27 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
+import { dashboardAssignee } from "@/lib/callflow-linked-sync";
+import { dashboardProfile } from "@/lib/callflow-sales-link";
+import { activeSalesSessionUser } from "@/lib/sales-login";
 import { readCallFlowBearer } from "@/lib/callflow-auth";
 import { readSalesSession, SALES_SESSION_COOKIE } from "@/lib/sales-session";
-import { ensurePersistenceTable, ensureRegistrationRecordsTable, getAppState, getDbPool, upsertRegistrationRecord } from "@/lib/db";
+import { ensurePersistenceTable, ensureRegistrationRecordsTable, getAppState, getCrmDashboardState, getDbPool, upsertRegistrationRecord } from "@/lib/db";
 import { assignAttendanceLead, attendanceStatuses, ownsAttendanceLead, registerAttendanceLead, updateWorkshopAttendance, workshopAttendanceRows, type AttendanceState, type AttendanceStatus } from "@/lib/callflow-attendance";
 import type { RegistrationEntry, SalesTeamUser } from "@/lib/types";
 
-type Access = { admin: boolean; userId: string; salesPersonId: string; name: string };
+type Access = { admin: boolean; legacy?: boolean; userId: string; salesPersonId: string; name: string };
 async function access(request: NextRequest): Promise<Access | null> {
   if (await verifyAuthToken(request.cookies.get(AUTH_COOKIE_NAME)?.value)) return { admin: true, userId: "admin", salesPersonId: "", name: "Dashboard admin" };
   const identity = await readCallFlowBearer(request);
-  // Company tenants cannot read the original CFL workshop database.
-  if (identity?.sessionId || identity?.tenantId) return null;
-  if (identity) return { ...identity, admin: false };
+  if (identity) {
+    const person = dashboardProfile(identity);
+    return person ? { ...person, admin: false, legacy: !identity.sessionId } : null;
+  }
   const sales = await readSalesSession(request.cookies.get(SALES_SESSION_COOKIE)?.value);
-  return sales && (sales.permissions.includes("sales_sessions") || sales.permissions.includes("lead_details")) ? { ...sales, admin: false } : null;
+  if (!sales || !(sales.permissions.includes("sales_sessions") || sales.permissions.includes("lead_details"))) return null;
+  const state = await getCrmDashboardState(false);
+  const user = await activeSalesSessionUser(state?.salesTeamUsers, sales);
+  return user ? { ...sales, admin: false, legacy: !user.callFlow } : null;
 }
 function active(access: Access, users: SalesTeamUser[]) {
-  return access.admin || users.some(user => user.id === access.userId && user.salesPersonId === access.salesPersonId && user.active);
+  return access.admin || users.some(user => user.id === access.userId && user.salesPersonId === access.salesPersonId && user.active && access.legacy === !user.callFlow);
 }
 function response(state: AttendanceState, auth: Access) {
-  const person = state.salesPeople.find(person => person.id === auth.salesPersonId);
-  const leads = state.leads.filter(lead => auth.admin || ownsAttendanceLead(lead, auth.salesPersonId, person?.name || auth.name));
+  const assignee = dashboardAssignee(state.salesPeople, auth);
+  const leads = state.leads.filter(lead => auth.admin || ownsAttendanceLead(lead, auth.salesPersonId, assignee));
   return { records: workshopAttendanceRows(state, leads), sessions: state.attendanceSessions.filter(session => session.published).map(session => ({ id: session.id, title: session.title, workshopTitle: session.workshopName, sessionDate: session.sessionDate, introduction: Boolean(session.introductionSessionId) })), salesPeople: state.salesPeople.filter(person => person.isActive !== false).map(person => ({ id: person.id, name: person.name })), leads: leads.map(lead => ({ id: lead.id, name: lead.name, mobile: lead.mobile })) };
 }
 export async function GET(request: NextRequest) {
@@ -49,8 +56,8 @@ export async function POST(request: NextRequest) {
     if (!row || !active(auth, row.sales_team_users || [])) { await client.query("ROLLBACK"); return NextResponse.json({ error: "Account inactive." }, { status: 403 }); }
     const registrations = await client.query<{ payload: RegistrationEntry }>("SELECT payload FROM cfl_registration_records ORDER BY external_id FOR UPDATE");
     const state: AttendanceState = { leads: row.leads || [], attendanceSessions: row.attendance_sessions || [], attendanceEntries: row.attendance_entries || [], salesPeople: row.sales_people || [], registrations: registrations.rows.map(row => row.payload) };
-    const person = state.salesPeople.find(person => person.id === auth.salesPersonId);
-    const lead = state.leads.find(lead => lead.id === body.leadId && (auth.admin || ownsAttendanceLead(lead, auth.salesPersonId, person?.name || auth.name)));
+    const assignee = dashboardAssignee(state.salesPeople, auth);
+    const lead = state.leads.find(lead => lead.id === body.leadId && (auth.admin || ownsAttendanceLead(lead, auth.salesPersonId, assignee)));
     const session = state.attendanceSessions.find(session => session.id === body.sessionId);
     if (!lead || !session) { await client.query("ROLLBACK"); return NextResponse.json({ error: "Participant or session is no longer available. Refresh and retry." }, { status: 404 }); }
     const existing = workshopAttendanceRows(state, [lead]).some(record => record.sessionId === session.id);

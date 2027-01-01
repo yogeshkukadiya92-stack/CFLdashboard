@@ -1,3 +1,6 @@
+import { dashboardAssignee } from "@/lib/callflow-linked-sync";
+import { ownsAttendanceLead } from "@/lib/callflow-attendance";
+import { activeSalesSessionUser } from "@/lib/sales-login";
 import { leadView, mappedCalls, preserveSources } from "@/lib/lead-identity";
 import { NextRequest, NextResponse } from "next/server";
 import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
@@ -15,7 +18,6 @@ const arrayFields = [
   "leads",
   "landingPages",
   "registrations",
-  "salesPeople",
   "schedules",
   "workshopTypes",
   "workshops"
@@ -27,12 +29,6 @@ async function getRequestRole(request: NextRequest) {
   if (await verifyAuthToken(request.cookies.get(AUTH_COOKIE_NAME)?.value)) return { role: "admin" as const };
   const session = await readSalesSession(request.cookies.get(SALES_SESSION_COOKIE)?.value);
   return session ? { role: "sales" as const, session } : { role: "none" as const };
-}
-
-function salespersonName(state: Awaited<ReturnType<typeof getAppState>>, salesPersonId: string) {
-  const people = Array.isArray(state?.salesPeople) ? state.salesPeople : [];
-  const person = people.find((item: unknown) => String((item as { id?: unknown })?.id) === salesPersonId) as { name?: unknown } | undefined;
-  return String(person?.name || "");
 }
 
 export async function GET(request: NextRequest) {
@@ -55,7 +51,7 @@ export async function GET(request: NextRequest) {
     if (scope === "lead-management" && (section === "clients" || section === "workshops")) {
       if (access.role === "sales") {
         const identity = await getCrmDashboardState(false);
-        if (!identity?.salesTeamUsers.some((user: SalesTeamUser) => user.id === access.session.userId && user.active)) {
+        if (!await activeSalesSessionUser(identity?.salesTeamUsers, access.session)) {
           return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
         }
         return NextResponse.json({ dbEnabled: true, clients: [], workshops: [], attendanceSessions: [] });
@@ -71,11 +67,11 @@ export async function GET(request: NextRequest) {
     };
     if (scope === "crm-today" && access.role === "sales") {
       const identity = await getCrmDashboardState(false);
-      const user = (identity?.salesTeamUsers as SalesTeamUser[] | undefined)?.find((item) => item.id === access.session.userId && item.active);
+      const user = await activeSalesSessionUser(identity?.salesTeamUsers, access.session);
       if (!user) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-      const name = salespersonName(identity, access.session.salesPersonId) || user.name;
+      const name = dashboardAssignee(identity.salesPeople, user);
       // Filter in PostgreSQL before transferring or parsing other teams' leads.
-      const dashboard = await getCrmDashboardState(true, name);
+      const dashboard = await getCrmDashboardState(true, { id: user.salesPersonId, name });
       if (!dashboard) return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
       return dashboardResponse({ dbEnabled: true, leads: leadView(dashboard.leads as Lead[]).leads });
     }
@@ -84,10 +80,10 @@ export async function GET(request: NextRequest) {
     if (!state) return NextResponse.json({ dbEnabled: true });
     if (access.role === "sales") {
       const users = state.salesTeamUsers as SalesTeamUser[];
-      const user = users.find((item) => item.id === access.session.userId && item.active);
+      const user = await activeSalesSessionUser(users, access.session);
       if (!user) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-      const name = salespersonName(state, access.session.salesPersonId) || user.name;
-      const { leads } = leadView((state.leads as Lead[]).filter((lead) => lead.assignedTo === name));
+      const name = dashboardAssignee(state.salesPeople, user);
+      const { leads } = leadView((state.leads as Lead[]).filter((lead) => ownsAttendanceLead(lead, user.salesPersonId, name)));
       const salesPeople = state.salesPeople.filter((item: unknown) => String((item as { id?: unknown })?.id) === user.salesPersonId);
       return NextResponse.json({ dbEnabled: true, leads, salesPeople });
     }
@@ -122,14 +118,15 @@ export async function POST(request: NextRequest) {
       const state = await getAppState();
       if (!state) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
       const users = state.salesTeamUsers as SalesTeamUser[];
-      const user = users.find((item) => item.id === access.session.userId && item.active);
+      const user = await activeSalesSessionUser(users, access.session);
       if (!user || !Array.isArray(body?.leads)) return NextResponse.json({ message: "Forbidden" }, { status: 403 });
-      const name = salespersonName(state, access.session.salesPersonId) || user.name;
+      const name = dashboardAssignee(state.salesPeople, user);
       const incoming = new Map((body.leads as Lead[]).map((lead) => [lead.id, lead]));
       const merged = leadView(state.leads as Lead[]).leads.map((lead) => {
-        if (lead.assignedTo !== name) return lead;
+        if (!ownsAttendanceLead(lead, user.salesPersonId, name)) return lead;
         const update = incoming.get(lead.id);
-        return update && update.assignedTo === name ? update : lead;
+        return update && update.assignedTo === lead.assignedTo &&
+          update.assignedSalesPersonId === lead.assignedSalesPersonId ? update : lead;
       });
       await saveAppState({ leads: preserveSources(state.leads as Lead[], merged) });
       return NextResponse.json({ ok: true, dbEnabled: true });

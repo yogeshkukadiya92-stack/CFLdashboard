@@ -4,6 +4,21 @@ The CFL master signs in at /callflow-admin. The shared team request form lives a
 
 Create a company, then create a login or review a pending request. Salespeople sign in on Android. Managers use /company/login on the web. Suspending a membership revokes online sessions. A disconnected handset can retain access until its offline lease expires. No automatic charges or subscriptions are created.
 
+## Adding a dashboard salesperson
+
+In **Sales Person**, enter the person's Indian mobile number. The owner can enter ten digits or include the country code (+91 or 91) or national prefix (0). The same ten digits identify the login in both systems.
+
+- **New number** — Set a 10–128 character password. Saving creates a salesperson in the dedicated **CFL Dashboard** company in CallFlow Admin and links the dashboard profile in the same transaction. The company is created on first use, with the standard manual team settings. No paid subscription is created.
+- **Pending mobile signup** — Independently verify the applicant, then select the approval checkbox. Saving approves that specific request and preserves the password chosen at signup.
+- **Existing active team salesperson** — Verify the displayed person and company before linking. The login, password and company stay intact. The app receives both their team leads and their assigned dashboard leads on the next sync. Calls without a dashboard lead stay in the existing workspace.
+- **Already on the dashboard** — Edit the existing profile. A linked number is locked to avoid transferring leads to a different account. Existing legacy logins keep their current behavior unless the owner explicitly links a matching CallFlow account.
+
+A manager, personal email account, suspended membership or ambiguous match cannot be linked through this flow. Resolve conflicts in CallFlow Admin first. Deactivating or deleting a dashboard-created profile suspends its managed membership. For a previously existing team login, removing dashboard access leaves the original team membership intact.
+
+The owner-only sales endpoint checks the current phone again on save. The private sales login record stores the CallFlow user, company and membership IDs. Both mobile sync and web login check that relationship against the current membership. The dashboard stores no second password for a linked account. Assignment continues to use the dashboard salesperson ID, with a unique-name fallback for old leads.
+
+This flow uses the existing CallFlow platform migrations through 015 and the same database as the CRM. For the integration test, use a dedicated empty local database named `cfl_link_test`, run `node scripts/migrate-callflow-platform.mjs` with its `DATABASE_URL`, then set `SALES_LINK_TEST_DATABASE_URL` to that local URL and run `node --experimental-strip-types --test tests/sales-provisioning.test.ts tests/callflow-linked-sync.test.ts`.
+
 ## Dashboard grants
 
 Set the same random 32-byte unpadded base64url CALLFLOW_DASHBOARD_KEY in both server runtimes, outside build arguments and client environments. The PT preview service verifies the gym owner. In Dashboards, select PT Workspace, paste the destination UUID copied from Gym CRM and choose a source. The existing CFL sales CRM is separate from new companies and requires explicit consent. Timeline access is optional. No automatic import or write-back is enabled.

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAppState, saveAppState } from "@/lib/db";
+import { findSalesLogin, recordSalesLogin } from "@/lib/sales-login";
+import { getCrmDashboardState } from "@/lib/db";
 import { verifySalesPassword } from "@/lib/sales-auth";
 import { createCallFlowToken } from "@/lib/callflow-auth";
 import type { SalesTeamUser } from "@/lib/types";
@@ -19,7 +20,7 @@ export async function POST(request: NextRequest) {
       let verifiedSupabaseId: string | undefined;
       if (usesSupabaseAuth() && identity.includes("@")) {
         const account = await requirePlatformPool().query("SELECT supabase_user_id FROM callflow_users WHERE email_normalized=$1", [identity]);
-        const legacy = !account.rowCount ? await getAppState() : null;
+        const legacy = !account.rowCount ? await getCrmDashboardState(false) : null;
         const legacyExists = (legacy?.salesTeamUsers || []).some((value: unknown) => (value as { email?: string }).email?.trim().toLowerCase() === identity);
         if (account.rows[0]?.supabase_user_id || (!account.rowCount && !legacyExists)) {
           const user = await supabasePasswordLogin(identity, password);
@@ -36,16 +37,16 @@ export async function POST(request: NextRequest) {
           { status: 403, headers: { "Cache-Control": "no-store" } });
       }
     }
-    const mobile = identity.replace(/\D/g, "").slice(-10);
-    const state = await getAppState();
+    const state = await getCrmDashboardState(false);
     if (!state) return NextResponse.json({ error: "CRM database is unavailable." }, { status: 503 });
     const users = (Array.isArray(state.salesTeamUsers) ? state.salesTeamUsers : []) as SalesTeamUser[];
-    const user = users.find((item) => item.email.trim().toLowerCase() === identity || (mobile.length === 10 && item.mobile.replace(/\D/g, "").slice(-10) === mobile));
-    if (!user || !user.active || !verifySalesPassword(password, user)) return NextResponse.json({ error: "Invalid email/mobile number or password." }, { status: 401 });
+    const user = findSalesLogin(users, identity);
+    // A suspended or unavailable central account must never fall back to a second password.
+    if (!user?.active || user.callFlow || !verifySalesPassword(password, user) || !await recordSalesLogin(user)) {
+      return NextResponse.json({ error: "Invalid email/mobile number or password." }, { status: 401 });
+    }
     const tokenIdentity = { userId: user.id, salesPersonId: user.salesPersonId, name: user.name };
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-    const updated = { ...user, lastLoginAt: new Date().toISOString(), loginCount: user.loginCount + 1 };
-    await saveAppState({ salesTeamUsers: [updated, ...users.filter((item) => item.id !== user.id)] });
     const accessToken = createCallFlowToken(tokenIdentity, "access", 3600);
     const refreshToken = createCallFlowToken(tokenIdentity, "refresh", 60 * 60 * 24 * 30);
     // Web sign-ins share lastLoginAt and the device list rolls over after 500 installs.

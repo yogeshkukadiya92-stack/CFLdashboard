@@ -449,16 +449,17 @@ export async function getLeadManagementState(section: "clients" | "workshops" | 
 }
 
 // Dashboard and identity reads avoid unrelated workshop and registration data.
-export async function getCrmDashboardState(includeLeads = true, assignedTo?: string) {
+export async function getCrmDashboardState(includeLeads = true, owner?: { id: string; name: string }) {
   const client = getDbPool();
   if (!client) return null;
-  const leadSelection = assignedTo === undefined ? "leads," : `COALESCE((
+  const leadSelection = owner === undefined ? "leads," : `COALESCE((
     SELECT jsonb_agg(lead) FROM jsonb_array_elements(leads) lead
-    WHERE lead->>'assignedTo' = $1
+    WHERE lead->>'assignedSalesPersonId' = $1
+       OR (COALESCE(lead->>'assignedSalesPersonId','') = '' AND $2 <> '' AND lead->>'assignedTo' = $2)
   ), '[]'::jsonb) AS leads,`;
   const read = () => client.query(`SELECT ${includeLeads ? leadSelection : ""}
     sales_people AS "salesPeople", sales_team_users AS "salesTeamUsers"
-    FROM app_state WHERE id = 1 LIMIT 1`, includeLeads && assignedTo !== undefined ? [assignedTo] : []);
+    FROM app_state WHERE id = 1 LIMIT 1`, includeLeads && owner ? [owner.id, owner.name] : []);
   let result;
   try { result = await read(); }
   catch (error) {
@@ -649,18 +650,6 @@ export async function mutateAttendanceEntries<T>(
   } finally {
     client.release();
   }
-}
-
-// Remove only this identity, together with its login, without replacing another
-// administrator's concurrent changes to the salesperson list.
-export async function deleteSalesPersonAndLogin(id: string) {
-  const database = getDbPool();
-  if (!database) throw new Error("Database unavailable.");
-  await ensurePersistenceTable();
-  await database.query(`UPDATE app_state SET
-    sales_people = COALESCE((SELECT jsonb_agg(person) FROM jsonb_array_elements(sales_people) person WHERE person->>'id' IS DISTINCT FROM $1), '[]'::jsonb),
-    sales_team_users = COALESCE((SELECT jsonb_agg(account) FROM jsonb_array_elements(sales_team_users) account WHERE account->>'salesPersonId' IS DISTINCT FROM $1), '[]'::jsonb),
-    updated_at = NOW() WHERE id = 1`, [id]);
 }
 
 export async function deleteLeadRecords(ids: string[]) {

@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import { callFlowMobile } from "./callflow-mobile.ts";
 import { getAdminEmail, getAdminMobile } from "./auth.ts";
 import { hashPassword, verifyPassword } from "./owner-crypto.ts";
 import { requirePlatformPool } from "./platform/database.ts";
@@ -15,24 +16,18 @@ export class TeamAccessError extends Error {
   }
 }
 
-const phone = z
-  .string()
-  .trim()
-  .max(25)
-  .transform((v) => v.replace(/[ ()-]/g, ""))
-  .pipe(z.string().regex(/^(?:\+?91)?[6-9]\d{9}$/))
-  .transform((v) => v.slice(-10));
+const phone = z.string().transform(value => callFlowMobile(value) ?? "").pipe(z.string().length(10));
 const name = z
   .string()
   .trim()
   .min(2)
   .regex(/^[^\u0000-\u001f\u007f]+$/);
-const password = z
+export const teamPassword = z
   .string()
   .min(10)
   .max(128)
   .refine((v) => Boolean(v.trim()) && !v.includes("\0"));
-const registration = z.strictObject({ name: name.max(80), phone, password });
+const registration = z.strictObject({ name: name.max(80), phone, password: teamPassword });
 const assignment = { companyId: z.uuid(), role: z.enum(["salesperson", "company_manager"]) };
 const command = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("createCompany"), name: name.max(160) }),
@@ -61,7 +56,7 @@ type DirectoryUser = {
 
 // The caller authenticates the master session. Keep the cross-company setting
 // transaction local, including when a request fails or a pooled client is reused.
-async function transaction<T>(operation: (client: PoolClient) => Promise<T>) {
+export async function teamTransaction<T>(operation: (client: PoolClient) => Promise<T>) {
   const client = await requirePlatformPool().connect();
   try {
     await client.query("BEGIN");
@@ -78,7 +73,7 @@ async function transaction<T>(operation: (client: PoolClient) => Promise<T>) {
 }
 
 export async function readTeamAccess() {
-  return transaction(async (client) => {
+  return teamTransaction(async (client) => {
     const companies = await client.query<Company>(`SELECT id,name,status FROM callflow_companies
       WHERE slug NOT LIKE 'personal-%' ORDER BY lower(name),id`);
     // Only the membership can be managed here. Personal accounts, deleted
@@ -126,7 +121,7 @@ async function identityReserved(client: PoolClient, mobile: string, email = "") 
   return Boolean(legacy.rowCount);
 }
 
-async function lockMobile(client: PoolClient, mobile: string) {
+export async function lockMobile(client: PoolClient, mobile: string) {
   await client.query("SELECT pg_advisory_xact_lock(hashtext('callflow.team'),hashtext($1))", [mobile]);
 }
 
@@ -150,7 +145,7 @@ export async function requestTeamAccess(input: unknown) {
   if (!parsed.success)
     throw new TeamAccessError(400, "Enter a name, Indian mobile number and password of 10–128 characters.");
   const value = parsed.data;
-  await transaction(async (client) => {
+  await teamTransaction(async (client) => {
     await takeAttempt(client, "team-signup", 100, 3600);
     const encoded = hashPassword(value.password);
     await lockMobile(client, value.phone);
@@ -166,7 +161,7 @@ export async function requestTeamAccess(input: unknown) {
 export async function checkPendingTeamLogin(identity: string, value: string) {
   const parsed = phone.safeParse(identity);
   if (!parsed.success) return false;
-  return transaction(async (client) => {
+  return teamTransaction(async (client) => {
     // Existing legacy logins keep working before the additive migration.
     if (!(await client.query("SELECT to_regclass('public.callflow_team_requests') AS ready")).rows[0].ready)
       return false;
@@ -182,7 +177,7 @@ export async function checkPendingTeamLogin(identity: string, value: string) {
   });
 }
 
-async function addCompany(client: PoolClient, label: string) {
+async function addCompany(client: PoolClient, label: string, slug?: string) {
   await client.query("SELECT pg_advisory_xact_lock(hashtext('callflow.company'),hashtext(lower($1)))", [
     label,
   ]);
@@ -199,7 +194,7 @@ async function addCompany(client: PoolClient, label: string) {
   await client.query("INSERT INTO callflow_companies(id,name,slug) VALUES ($1,$2,$3)", [
     id,
     label,
-    "team-" + id,
+    slug ?? "team-" + id,
   ]);
   // Explicit owner-managed access. No subscription, charge or purchase is created.
   await client.query("INSERT INTO callflow_company_settings(tenant_id) VALUES ($1)", [id]);
@@ -276,13 +271,90 @@ async function assignSeat(client: PoolClient, companyId: string, id: string) {
     );
 }
 
+// Reserved workspace for dashboard-created logins. A company name alone
+// must never grant access to an existing tenant.
+export async function dashboardCompany(client: PoolClient) {
+  const slug = "cfl-dashboard";
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('callflow.dashboard'))");
+  const company = await client.query("SELECT id FROM callflow_companies WHERE slug=$1", [slug]);
+  if (company.rowCount) return company.rows[0].id as string;
+  try {
+    return await addCompany(client, "CFL Dashboard", slug);
+  } catch (error) {
+    if (!(error instanceof TeamAccessError) || error.status !== 409) throw error;
+    // A manually created company with this name is a separate workspace.
+    return addCompany(client, "CFL Dashboard · " + randomUUID().slice(0, 8), slug);
+  }
+}
+
+export async function createTeamLogin(
+  client: PoolClient, companyId: string, role: "salesperson" | "company_manager",
+  account: { name: string; phone: string; hash: string }, email: string,
+) {
+  await assertAssignable(client, companyId, role);
+  const user = await client.query(
+    `INSERT INTO callflow_users(display_name,mobile_normalized,email_normalized,password_hash)
+    VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id`,
+    [account.name, account.phone, email || null, account.hash],
+  );
+  if (!user.rowCount) throw new TeamAccessError(409, "This mobile number or email is already in use.");
+  const membership = await client.query(
+    `INSERT INTO callflow_memberships(tenant_id,user_id,role)
+    VALUES ($1,$2,$3) RETURNING id`,
+    [companyId, user.rows[0].id, role],
+  );
+  const id = membership.rows[0].id as string;
+  if (role === "salesperson") await assignSeat(client, companyId, id);
+  return { userId: user.rows[0].id as string, tenantId: companyId, membershipId: id };
+}
+
+export async function setTeamLoginActive(client: PoolClient, id: string, activate: boolean) {
+  const user = (
+    await client.query(
+      `SELECT m.tenant_id,m.user_id,m.role FROM callflow_memberships m
+    JOIN callflow_users u ON u.id=m.user_id JOIN callflow_companies c ON c.id=m.tenant_id
+    WHERE m.id=$1 AND m.status=$2 AND m.role IN ('company_manager','salesperson')
+      AND u.status='active' AND c.slug NOT LIKE 'personal-%' FOR UPDATE OF m`,
+      [id, activate ? "suspended" : "active"],
+    )
+  ).rows[0];
+  if (!user) throw new TeamAccessError(409, "User access changed. Refresh the list.");
+  const tenant = user.tenant_id as string;
+  if (activate) await assertAssignable(client, tenant, user.role);
+  await client.query("UPDATE callflow_memberships SET status=$2,updated_at=now() WHERE id=$1", [
+    id,
+    activate ? "active" : "suspended",
+  ]);
+  if (user.role === "salesperson") {
+    if (activate) await assignSeat(client, tenant, id);
+    else
+      await client.query(
+        `UPDATE callflow_seats SET status='available',membership_id=NULL,updated_at=now()
+      WHERE tenant_id=$1 AND membership_id=$2`,
+        [tenant, id],
+      );
+  }
+  // Reactivation must not revive a previous phone or browser session.
+  await client.query(
+    `UPDATE callflow_user_sessions SET revoked_at=now(),revoke_reason='access_changed'
+    WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL`,
+    [tenant, user.user_id],
+  );
+  await client.query(
+    `UPDATE callflow_company_sessions SET revoked_at=now(),revoke_reason='access_changed'
+    WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL`,
+    [tenant, user.user_id],
+  );
+  return tenant;
+}
+
 const noRequest = () => new TeamAccessError(409, "This request is no longer pending. Refresh the list.");
 
 export async function changeTeamAccess(input: unknown, ownerEmail: string) {
   const parsed = command.safeParse(input);
   if (!parsed.success) throw new TeamAccessError(400, "Check your details, account type and company.");
   const change = parsed.data;
-  return transaction(async (client) => {
+  return teamTransaction(async (client) => {
     const finish = async (id: string, tenant: string | null, entity: string, metadata: object = {}) => {
       await client.query(
         `INSERT INTO callflow_owner_audit_logs(owner_email,action,tenant_id,entity_type,entity_id,metadata)
@@ -341,62 +413,13 @@ export async function changeTeamAccess(input: unknown, ownerEmail: string) {
       }
       const duplicate = () => new TeamAccessError(409, "This mobile number or email is already in use.");
       if (await identityReserved(client, account.phone, email)) throw duplicate();
-      await assertAssignable(client, companyId, role);
-      const user = await client.query(
-        `INSERT INTO callflow_users(display_name,mobile_normalized,email_normalized,password_hash)
-        VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id`,
-        [account.name, account.phone, email || null, account.hash],
-      );
-      if (!user.rowCount) throw duplicate();
-      const membership = await client.query(
-        `INSERT INTO callflow_memberships(tenant_id,user_id,role)
-        VALUES ($1,$2,$3) RETURNING id`,
-        [companyId, user.rows[0].id, role],
-      );
-      const id = membership.rows[0].id as string;
-      if (role === "salesperson") await assignSeat(client, companyId, id);
+      const { membershipId: id } = await createTeamLogin(client, companyId, role, account, email);
       return finish(id, companyId, "membership", {
         role,
         requestId: change.action === "approve" ? change.id : undefined,
       });
     }
-    const activate = change.action === "activate";
-    const user = (
-      await client.query(
-        `SELECT m.tenant_id,m.user_id,m.role FROM callflow_memberships m
-      JOIN callflow_users u ON u.id=m.user_id JOIN callflow_companies c ON c.id=m.tenant_id
-      WHERE m.id=$1 AND m.status=$2 AND m.role IN ('company_manager','salesperson')
-        AND u.status='active' AND c.slug NOT LIKE 'personal-%' FOR UPDATE OF m`,
-        [change.id, activate ? "suspended" : "active"],
-      )
-    ).rows[0];
-    if (!user) throw new TeamAccessError(409, "User access changed. Refresh the list.");
-    const tenant = user.tenant_id as string;
-    if (activate) await assertAssignable(client, tenant, user.role);
-    await client.query("UPDATE callflow_memberships SET status=$2,updated_at=now() WHERE id=$1", [
-      change.id,
-      activate ? "active" : "suspended",
-    ]);
-    if (user.role === "salesperson") {
-      if (activate) await assignSeat(client, tenant, change.id);
-      else
-        await client.query(
-          `UPDATE callflow_seats SET status='available',membership_id=NULL,updated_at=now()
-        WHERE tenant_id=$1 AND membership_id=$2`,
-          [tenant, change.id],
-        );
-    }
-    // Reactivation must not revive a previous phone or browser session.
-    await client.query(
-      `UPDATE callflow_user_sessions SET revoked_at=now(),revoke_reason='access_changed'
-      WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL`,
-      [tenant, user.user_id],
-    );
-    await client.query(
-      `UPDATE callflow_company_sessions SET revoked_at=now(),revoke_reason='access_changed'
-      WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL`,
-      [tenant, user.user_id],
-    );
+    const tenant = await setTeamLoginActive(client, change.id, change.action === "activate");
     return finish(change.id, tenant, "membership");
   });
 }

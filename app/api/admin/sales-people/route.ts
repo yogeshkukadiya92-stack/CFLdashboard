@@ -1,30 +1,32 @@
-import { NextResponse } from "next/server";
-import { deleteSalesPersonAndLogin, getAppState, saveAppState } from "@/lib/db";
-import { hashSalesPassword } from "@/lib/sales-auth";
-import type { SalesTeamUser } from "@/lib/types";
-import { normalizeCrmTeamRoles, permissionsAllowedForRoles } from "@/lib/sales-permissions";
+import type { NextRequest } from "next/server";
+import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
+import { companyRequestIsSameOrigin } from "@/lib/company-auth";
+import { reply } from "@/lib/dashboard-http";
+import { checkSalesMobile, removeSalesPerson, saveSalesPerson } from "@/lib/sales-provisioning";
+import { TeamAccessError } from "@/lib/team-access";
 
-export async function POST(request: Request) {
+async function change(request: NextRequest, remove: boolean) {
+  if (!await verifyAuthToken(request.cookies.get(AUTH_COOKIE_NAME)?.value))
+    return reply({ error: "Sign in as the owner." }, 401);
+  if (!companyRequestIsSameOrigin(request)) return reply({ error: "Open the owner dashboard to manage salespeople." }, 403);
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object") return reply({ error: "Invalid salesperson request." }, 400);
   try {
-    const body=await request.json() as Record<string,unknown>; const salesPerson=body.salesPerson as Record<string,unknown>;
-    if(!salesPerson?.id||!String(salesPerson.mobile||"").replace(/\D/g,"")||!String(salesPerson.name||"").trim()) return NextResponse.json({error:"Name and mobile are required."},{status:400});
-    const state=await getAppState(); if(!state) return NextResponse.json({error:"Database unavailable."},{status:503});
-    const users=(Array.isArray(state.salesTeamUsers)?state.salesTeamUsers:[]) as SalesTeamUser[]; const existing=users.find((u)=>u.salesPersonId===String(salesPerson.id)); const password=String(body.password||"");
-    if(!existing&&password.length<6) return NextResponse.json({error:"Password must be at least 6 characters."},{status:400});
-    const now=new Date().toISOString(); const mobile=String(salesPerson.mobile).replace(/\D/g,"").slice(-10);
-    const roles=existing?normalizeCrmTeamRoles(existing.roles):["sales"] as const;const user:SalesTeamUser={id:existing?.id||`sales-user-${crypto.randomUUID()}`,salesPersonId:String(salesPerson.id),name:String(salesPerson.name),email:String(salesPerson.email||"").toLowerCase(),mobile,passwordHash:password?hashSalesPassword(password,mobile):existing!.passwordHash,active:salesPerson.isActive!==false,canViewOther:Boolean(salesPerson.canViewOther),roles:[...roles],permissions:permissionsAllowedForRoles(existing?.permissions,roles),createdAt:existing?.createdAt||now,updatedAt:now,lastLoginAt:existing?.lastLoginAt,loginCount:existing?.loginCount||0};
-    await saveAppState({salesPeople:[salesPerson,...state.salesPeople.filter((item:any)=>String(item?.id)!==String(salesPerson.id))],salesTeamUsers:[user,...users.filter((u)=>u.id!==user.id)]});
-    return NextResponse.json({ok:true,user:{...user,passwordHash:undefined}});
-  } catch { return NextResponse.json({error:"Could not save salesperson login."},{status:500}); }
-}
-
-export async function DELETE(request: Request) {
-  try {
-    const body = await request.json();
-    if (typeof body.id !== "string" || !body.id.trim()) return NextResponse.json({ error: "Salesperson ID required." }, { status: 400 });
-    await deleteSalesPersonAndLogin(body.id);
-    return NextResponse.json({ ok: true });
-  } catch {
-    return NextResponse.json({ error: "Could not delete salesperson." }, { status: 500 });
+    if (remove) {
+      await removeSalesPerson(body.id);
+      return reply({ ok: true });
+    }
+    if (body.action === "checkMobile") {
+      return reply({ callFlow: await checkSalesMobile(body.mobile, body.salesPersonId) });
+    }
+    return reply(await saveSalesPerson(body));
+  } catch (error) {
+    if (error instanceof TeamAccessError) return reply({ error: error.message }, error.status);
+    if ((error as { code?: string }).code === "23505")
+      return reply({ error: "This mobile number or email is already in use." }, 409);
+    return reply({ error: "Could not verify CallFlow or save the salesperson. Please retry." }, 503);
   }
 }
+
+export function POST(request: NextRequest) { return change(request, false); }
+export function DELETE(request: NextRequest) { return change(request, true); }
