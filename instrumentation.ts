@@ -9,14 +9,6 @@ export async function register() {
         await ensureRegistrationRecordsTable();
         await ensureRegistrationJobs();
         await ensureRegistrationHotPath();
-        if (process.env.CFL_MOBILE_ROLLOUT === "1") {
-          try {
-            const { verifyMobileRollout } = await import("./lib/mobile-rollout");
-            process.env.CFL_MOBILE_RESULT = await verifyMobileRollout();
-          } catch {
-            process.env.CFL_MOBILE_RESULT = "unavailable";
-          }
-        }
       } catch (error) {
         // Next can keep listening after register() fails, returning 500 for
         // every request. Exit so the supervised launcher replaces this worker
