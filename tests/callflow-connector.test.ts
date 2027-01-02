@@ -96,3 +96,35 @@ test("only answered incoming calls promote a new lead, including late assignment
   assert.equal(apply("New Leads", 75, "OUTGOING").stage, "New Leads");
   assert.equal(apply("Qualified", 75).stage, "Qualified");
 });
+
+import { historicalTarget, previousCall, recoveryPlan } from "../lib/cfl-recover-history.ts";
+import type { CallFlowCallRecord } from "../lib/callflow-connector.ts";
+import type { PoolClient } from "pg";
+test("legacy LP history requires an unambiguous eligible customer and matching contact",()=>{
+  const row=lead();
+  const old={normalizedPhone:"+91"+row.mobile,name:" assigned  LEAD "};
+  assert.equal(historicalTarget(old,[row]),row);
+  assert.equal(historicalTarget(old,[row,{...row,id:"other"}]),undefined);
+  assert.equal(historicalTarget({...old,name:"Different"},[row]),undefined);
+  assert.equal(historicalTarget({...old,email:"a"},[{...row,email:"b"}]),undefined);
+});
+test("manual result can annotate only one recent connected call of this owner",()=>{
+  const call={salespersonId:"a",leadId:"l",connected:true,endedAt:new Date(1000).toISOString()} as CallFlowCallRecord;
+  assert.equal(previousCall([call],"a","l",2000),call);
+  assert.equal(previousCall([call],"b","l",2000),undefined);
+  assert.equal(previousCall([call],"a","l",602000),undefined);
+  assert.equal(previousCall([call,call],"a","l",2000),undefined);
+  assert.equal(previousCall([{...call,note:"existing"}],"a","l",2000),undefined);
+});
+test("recovery rejects changed payloads and out-of-feed leads",async()=>{
+  const raw=JSON.stringify({leadId:"old",body:"example"});
+  const event={eventUuid:"e",entityType:"NOTE",operation:"CREATE",entityId:"n",payload:{raw}};
+  const row=lead();
+  let eligible=true;
+  const tx={query:async(sql:string)=>({rows:sql.includes("pdc_lp_feed")?(eligible?[row]:[]):[
+    {event:{...event,payload:raw,createdAt:123},lead:{name:row.name,normalizedPhone:row.mobile}}]})} as unknown as PoolClient;
+  assert.deepEqual((await recoveryPlan(tx,"legacy","u",[event],[row])).get("e"),{id:row.id,at:123});
+  assert.equal((await recoveryPlan(tx,"legacy","u",[{...event,payload:{raw:raw+" "}}],[row])).size,0);
+  eligible=false;
+  assert.equal((await recoveryPlan(tx,"legacy","u",[event],[row])).size,0);
+});

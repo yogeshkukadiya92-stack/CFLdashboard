@@ -1,4 +1,5 @@
-import {testLogin,demoLead} from "@/lib/cfl-roster";
+import { recoveryPlan, previousCall } from "@/lib/cfl-recover-history";
+import {historyScope,testLogin,demoLead} from "@/lib/cfl-roster";
 import { createHash } from "node:crypto";
 import { leadView } from "@/lib/lead-identity";
 import { applyCentralSync } from "@/lib/central-app-sync";
@@ -61,6 +62,14 @@ export async function POST(request: NextRequest) {
       };
       const now = Date.now();
       const initialCount = processed.size;
+      const ownedIds = new Set(leads.filter(owned).map(l=>l.id));
+      const stale = events.slice(0,100).filter(e=>{
+        if (!e?.eventUuid || processed.has(e.eventUuid) || !["CALL","NOTE","CALL_DISPOSITION","LEAD"].includes(e.entityType)) return false;
+        const id = e.entityType==="LEAD" ? e.entityId : parseEventPayload(e).leadId;
+        return typeof id==="string" && !!id && !ownedIds.has(id) && e.operation===(e.entityType==="LEAD"?"UPDATE":"CREATE");
+      });
+      const recovery = historyScope(identity.userId,identity.sessionId?null:identity.salesPersonId)==="LP"
+        ? await recoveryPlan(tx,identity.tenantId||"legacy",identity.userId,stale,leads.filter(owned)) : undefined;
       for (const event of events.slice(0, 100)) {
         if (!event?.eventUuid || !event.entityId) { if (event) reject(event, "missing_event_or_entity_id"); continue; }
         if (processed.has(event.eventUuid)) { acceptedEventIds.push(event.eventUuid); continue; }
@@ -72,6 +81,12 @@ export async function POST(request: NextRequest) {
           processed.add(event.eventUuid); acceptedEventIds.push(event.eventUuid); continue;
         }
         let leadId = event.entityType === "LEAD" ? event.entityId : String(payload.leadId || "");
+        const history = recovery?.get(event.eventUuid);
+        if (history) {
+          leadId = history.id;
+          payload.createdAt = history.at;
+          payload.leadId = leadId;
+        }
         let index = leads.findIndex((lead) => lead.id === leadId && owned(lead));
         if (event.entityType === "CALL" && payload.endedAt && !leadId) {
           // A system call-log entry can arrive without a lead id. Link it by normalized
@@ -136,7 +151,23 @@ export async function POST(request: NextRequest) {
         }
         // Stamp with server receive time so other devices whose cursor is past the
         // phone-side createdAt (offline/late uploads) still pull this change.
-        leads[index] = { ...applyCallFlowEvent(leads[index], event, user.name), updatedAt: new Date(now).toISOString() };
+        const priorLead = leads[index];
+        const activityId = event.entityType==="NOTE" ? event.entityId : event.eventUuid;
+        if (history && priorLead.activities?.some(a=>a.id===activityId)) {
+          processed.add(event.eventUuid); acceptedEventIds.push(event.eventUuid); continue;
+        }
+        const updated = applyCallFlowEvent(priorLead, history ? {...event,payload} : event, user.name);
+        if (history) {
+          // Record old actions as history, never roll back a later CRM decision.
+          updated.stage = priorLead.stage;
+          updated.nextFollowUp = priorLead.nextFollowUp;
+          updated.lastActivityAt = [priorLead.lastActivityAt || "",updated.lastActivityAt || ""].sort().at(-1);
+          if (event.entityType==="LEAD") {
+            const activity = updated.activities?.at(-1);
+            if (activity) activity.message = "Historical stage: " + String(payload.stageId);
+          }
+        }
+        leads[index] = {...updated, updatedAt:new Date(now).toISOString()};
         if (event.entityType === "CALL" && payload.endedAt) {
           const durationSeconds = Math.max(0, Number(payload.durationSeconds) || 0);
           const startedAtMs = Number(payload.startedAt) || now;
@@ -160,7 +191,10 @@ export async function POST(request: NextRequest) {
           else callRecords.push(record);
         }
         if (event.entityType === "CALL_DISPOSITION") {
-          const callId = String(payload.callId || "");
+          const manual = history && events.some(e=>e.entityType==="CALL" && e.entityId===payload.callId &&
+            recovery?.get(e.eventUuid)?.id===leadId && parseEventPayload(e).source==="MANUAL");
+          const previous = manual && previousCall(callRecords,user.salesPersonId,leadId,history.at);
+          const callId = (previous && previous.id) || String(payload.callId || "");
           const outcome = String(payload.dispositionCode || payload.dispositionId || "Completed").replaceAll("_", " ");
           const note = String(payload.note || "").trim();
           callOutcomes.push({ callId, leadId, outcome, note, salespersonId: user.salesPersonId, at: new Date(Number(payload.createdAt) || now).toISOString() });
