@@ -110,7 +110,9 @@ export function restoredCalls(leads: Lead[], records: import("./callflow-connect
     return [{id:row.id, serverId:row.id, leadId:lead?.id ?? null, employeeId:user,
       campaignId:lead?.source || null, normalizedPhone:row.phone, direction:row.direction,
       startedAt, answeredAt:seconds ? Math.max(startedAt,endedAt-seconds*1000) : null,
-      endedAt, failureReason:null, simSlot:row.simSlot ?? null, simLabel:row.simLabel ?? null,
+      endedAt, failureReason: !seconds && !row.connected && row.direction === "OUTGOING" &&
+        ["NO_ANSWER","NOT_CONNECTED","NOT_CONTACTED","RINGING"].includes((row.outcome || "").trim().toUpperCase().replace(/ +/g,"_"))
+        ? "Outgoing call not connected" : null, simSlot:row.simSlot ?? null, simLabel:row.simLabel ?? null,
       phoneAccountId:row.phoneAccountId ?? null}];
   });
 }

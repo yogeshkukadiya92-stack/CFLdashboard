@@ -38,3 +38,11 @@ test("legacy name ownership and clearing assignment reconcile stale copies", () 
   assert.equal(callFlowLeadScope([lead], "sales-A", "A").assignedLeads.length, 1);
   assert.deepEqual(callFlowLeadScope([{ ...lead, assignedTo: "" }], "sales-A", "A").deletedLeadIds, ["lead"]);
 });
+
+test("LP scope requires both owner and eligible workshop, other accounts keep original scope",()=>{
+  const leads=["lp","bjs","other"].map(id=>normalizeLead({id,assignedSalesPersonId:id==="other"?"B":"A",mobile:"9876543210"}));
+  const scoped=callFlowLeadScope(leads,"A","Seller",new Set(["lp","other"]));
+  assert.deepEqual(scoped.assignedLeads.map(l=>l.id),["lp"]);
+  assert.deepEqual(scoped.deletedLeadIds,["bjs","other"]);
+  assert.equal(callFlowLeadScope(leads,"A","Seller").assignedLeads.length,2);
+});

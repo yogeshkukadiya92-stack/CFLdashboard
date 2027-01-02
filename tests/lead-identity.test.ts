@@ -42,3 +42,10 @@ test("history replay is scoped to the assigned salesperson and unique call IDs",
   assert.equal(calls[0].endedAt-calls[0].answeredAt!,75000);
   assert.equal(restoredCalls([a,b],[row],"owner","user",calls[0].endedAt).length,0);
 });
+
+test("restore explicit outgoing no-answer events without treating missed calls as retries",async()=>{
+ const {restoredCalls}=await import("../lib/lead-identity.ts");
+ const rows=["Not connected","NO ANSWER","Missed","Busy"].map((outcome,i)=>({id:String(i),outcome,leadId:"a",salespersonId:"s",durationSeconds:0,connected:false,direction:i===2?"INCOMING":"OUTGOING",startedAt:"2027-01-01T10:00:00Z",endedAt:"2027-01-01T10:00:00Z"}));
+ const calls=restoredCalls([{id:"a"}] as Parameters<typeof restoredCalls>[0],rows as Parameters<typeof restoredCalls>[1],"s","u",0);
+ assert.deepEqual(calls.map(c=>c.failureReason),["Outgoing call not connected","Outgoing call not connected",null,null]);
+});

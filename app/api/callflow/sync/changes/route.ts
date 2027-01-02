@@ -10,7 +10,7 @@ import { dashboardSalesUser } from "@/lib/callflow-sales-link";
 import { NextRequest, NextResponse } from "next/server";
 import { readCallFlowBearer } from "@/lib/callflow-auth";
 import { callFlowDispositions, callFlowStages, leadToCallFlow } from "@/lib/callflow-connector";
-import { getAppState } from "@/lib/db";
+import { getAppState, getDbPool } from "@/lib/db";
 import type { Lead, SalesTeamUser } from "@/lib/types";
 
 export async function GET(request: NextRequest) {
@@ -43,7 +43,18 @@ export async function GET(request: NextRequest) {
   const rawCursor = Buffer.from(position || "MA", "base64url").toString("utf8");
   const cursor = binding ? legacyTime(position) : central ? dashboardCursor(rawCursor, user) : Number(rawCursor.split("|")[0]) || 0;
   const source=state.leads as Lead[];
-  const scoped=callFlowLeadScope(source,user.salesPersonId,assignee);
+  // Apply workshop eligibility in addition to ownership for production LP accounts.
+  // A failed lookup must never be interpreted as a list of removals.
+  let lpIds: Set<string> | undefined;
+  if (binding?.tag === "LP" && !testing) {
+    const feed = await getDbPool()?.query<{ids:string[] | null}>(
+      "SELECT ARRAY(SELECT item->>'id' FROM jsonb_array_elements(leads) item) AS ids FROM public.pdc_lp_feed"
+    );
+    const ids = feed?.rows[0]?.ids;
+    if (!ids?.length) return NextResponse.json({error:"LP scope unavailable"}, {status:503});
+    lpIds = new Set(ids);
+  }
+  const scoped=callFlowLeadScope(source,user.salesPersonId,assignee,lpIds);
   const assignedLeads=testing?scoped.assignedLeads.filter(l=>demoLead(l.id,user.salesPersonId,l.assignedSalesPersonId)):scoped.assignedLeads;
   const deletedLeadIds=testing?[]:scoped.deletedLeadIds;
   const deletedFollowUpIds=testing?[]:scoped.deletedFollowUpIds;

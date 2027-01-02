@@ -7,7 +7,9 @@ export type HistoryBinding = {
   epoch: number;
 };
 export function replayMark(binding: HistoryBinding) {
-  return JSON.stringify([binding.userId, binding.profile, binding.epoch]);
+  const marker: (string | number | null)[] = [binding.userId, binding.profile, binding.epoch];
+  if (binding.tag === "LP" && !binding.test) marker.push("workshop-retry-v1");
+  return JSON.stringify(marker);
 }
 export function historyPosition(
   cursor: string | null,
