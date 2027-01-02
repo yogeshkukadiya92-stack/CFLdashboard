@@ -67,11 +67,12 @@ export function displayCallDate(value: string) {
   return value ? callDateFormatter.format(new Date(value)) : "—";
 }
 
-export const callReportHeaders = ["Lead", "Phone", "Salesperson", "Call time (IST)", "Status", "Talk time (seconds)", "Conversation notes"];
+export const callReportHeaders = ["Lead", "Phone", "Salesperson", "Call time (IST)", "Status", "Talk time (seconds)", "Conversation notes", "Direction", "Follow-up (IST)"];
 
 export function callReportCells(record: CallFlowCallRecord) {
   return [
     record.leadName, record.phone, record.salespersonName, displayCallDate(record.startedAt),
-    callReportStatus(record), record.durationSeconds, record.note || "",
+    callReportStatus(record), record.durationSeconds, record.note || "", record.direction,
+    (record.callFollowUps ?? []).map(f => displayCallDate(f.scheduledAt) + " · " + f.status).join("\n"),
   ] as const;
 }

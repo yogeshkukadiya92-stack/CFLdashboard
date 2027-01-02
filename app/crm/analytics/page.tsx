@@ -23,7 +23,7 @@ export default function CrmAnalyticsPage() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [records, setRecords] = useState<CallFlowCallRecord[]>([]);
   const [team, setTeam] = useState<SalesPersonLive[]>([]);
-  const [canReadReport, setCanReadReport] = useState(false);
+
   const [integrations, setIntegrations] = useState<Record<string, unknown>>({});
   const [reviews, setReviews] = useState<CallReview[]>([]);
   const [reviewCallId, setReviewCallId] = useState(""); const [reviewUrl, setReviewUrl] = useState(""); const [reviewScore, setReviewScore] = useState("3"); const [reviewNote, setReviewNote] = useState(""); const [reviewMessage, setReviewMessage] = useState("");
@@ -70,7 +70,7 @@ export default function CrmAnalyticsPage() {
       if (!active) return;
       const native = Array.isArray(callflow?.callRecords) ? callflow.callRecords as CallFlowCallRecord[] : [];
       setRecords([...native, ...imported]);
-      setCanReadReport(Boolean(integrations));
+
       setIntegrations(integrations || {});
       setReviews(Array.isArray((callflow as { callReviews?: unknown } | undefined)?.callReviews) ? (callflow as { callReviews: CallReview[] }).callReviews : []);
       setTeam(Array.isArray(state?.salesPeople) ? state.salesPeople as SalesPersonLive[] : []);
@@ -84,7 +84,7 @@ export default function CrmAnalyticsPage() {
   const validRange = Boolean(callReportBounds(from, to));
   const reportKey = `${from}/${to}/${refreshVersion}`;
   useEffect(() => {
-    if (!validRange || !canReadReport) return;
+    if (!validRange) return;
     const controller = new AbortController();
     let refreshing = false;
     const query = new URLSearchParams({ from, to });
@@ -105,9 +105,9 @@ export default function CrmAnalyticsPage() {
     void refreshReport();
     const timer = window.setInterval(() => { if (!document.hidden) void refreshReport(); }, 15000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [canReadReport, from, to, reportKey, validRange]);
+  }, [from, to, reportKey, validRange]);
   const currentReport = validRange && report?.key === reportKey ? report : undefined;
-  const reportLoading = validRange && (loading || (canReadReport && !currentReport));
+  const reportLoading = validRange && !currentReport;
   const reportRowKeys = useMemo(() => {
     const occurrences = new Map<string, number>();
     // Assign keys before filtering so each raw call keeps its identity when filters change.
@@ -201,7 +201,7 @@ export default function CrmAnalyticsPage() {
       setReportMessage("Could not download the call report. Try again.");
     }
   }
-  const canExport = !reportLoading && !syncError && currentReport && !currentReport.failed;
+  const canExport = !reportLoading && currentReport && !currentReport.failed;
   function exportLeadCsv() {
     if (!canExport || !csvColumns.length) return;
     const file = new Blob(["\uFEFF", callingReportLeadCsv(filteredLeadRows, csvColumns)], { type: "text/csv;charset=utf-8" });
@@ -242,15 +242,15 @@ export default function CrmAnalyticsPage() {
     <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <Header title="CallFlow call report" subtitle="Status, conversation notes and exact talk time · refreshes every 15 seconds"/>
       <div className="overflow-x-auto"><table className={tableClass}>
-        <thead><tr>{["Lead / phone", "Salesperson", "Call time (IST)", "Status", "Talk time (seconds)", "Conversation notes"].map((label) => <th key={label}>{label}</th>)}</tr></thead>
+        <thead><tr>{["Lead / phone", "Salesperson", "Call time (IST)", "Status", "Talk time (seconds)", "Conversation notes", "Direction", "Follow-up (IST)"].map((label) => <th key={label}>{label}</th>)}</tr></thead>
         <tbody>{filtered.map((record) => {
-          const [lead, phone, caller, time, callStatus, seconds, note] = callReportCells(record);
+          const [lead, phone, caller, time, callStatus, seconds, note, direction, followUp] = callReportCells(record);
           return <tr key={reportRowKeys.get(record)}>
             <td><p className="font-black">{lead}</p><p className="text-xs text-slate-500">{phone}</p></td>
             <td>{caller}</td><td>{time}</td><td className="font-bold">{callStatus}</td><td>{seconds}</td>
-            <td className="min-w-64 whitespace-pre-wrap break-words">{note}</td>
+            <td className="min-w-64 whitespace-pre-wrap break-words">{note}</td><td>{direction}</td><td className="whitespace-pre-wrap">{followUp}</td>
           </tr>;
-        })}{!filtered.length && !reportLoading && !currentReport?.failed ? <TableEmpty columns={6}/> : null}</tbody>
+        })}{!filtered.length && !reportLoading && !currentReport?.failed ? <TableEmpty columns={8}/> : null}</tbody>
       </table></div>
     </section>
 

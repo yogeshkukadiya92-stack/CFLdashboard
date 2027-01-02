@@ -2,7 +2,7 @@ import {testLogin} from "@/lib/cfl-roster";
 import { NextRequest, NextResponse } from "next/server";
 import { readCallFlowBearer } from "@/lib/callflow-auth";
 import { readAccountBackup, writeAccountBackup } from "@/lib/callflow-account-backup";
-import { getAppState } from "@/lib/db";
+import { getCrmDashboardState } from "@/lib/db";
 
 async function backupIdentity(request: NextRequest) {
   const identity = await readCallFlowBearer(request) as (NonNullable<Awaited<ReturnType<typeof readCallFlowBearer>>> & { tenantId?: string; sessionId?: string }) | null;
@@ -10,7 +10,7 @@ async function backupIdentity(request: NextRequest) {
   if (request.headers.get("X-CallFlow-Backup-Account") !== `${identity.tenantId || "legacy"}:${identity.userId}`) return null;
   // Central sessions have already been checked for revocation. Legacy users must still be active.
   if (!identity.sessionId) {
-    const state = await getAppState();
+    const state = await getCrmDashboardState(false);
     const users = state?.salesTeamUsers as Array<{id:string;active:boolean}> | undefined;
     if (!users?.some(user => user.id === identity.userId && user.active)) return null;
   }

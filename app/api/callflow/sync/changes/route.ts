@@ -10,7 +10,7 @@ import { dashboardSalesUser } from "@/lib/callflow-sales-link";
 import { NextRequest, NextResponse } from "next/server";
 import { readCallFlowBearer } from "@/lib/callflow-auth";
 import { callFlowDispositions, callFlowStages, leadToCallFlow } from "@/lib/callflow-connector";
-import { getAppState, getDbPool } from "@/lib/db";
+import { readCallFlowState, getDbPool } from "@/lib/db";
 import type { Lead, SalesTeamUser } from "@/lib/types";
 
 export async function GET(request: NextRequest) {
@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ...central, appConfiguration: [...central.appConfiguration, updatePolicy] });
   }
   const now = Date.now();
-  const state = await getAppState();
+  const state = await readCallFlowState();
   if (!state) return NextResponse.json({ error: "CRM database is unavailable." }, { status: 503 });
   const user = dashboardSalesUser(identity, state.salesTeamUsers as SalesTeamUser[]);
   if (!user) return NextResponse.json({ error: "Account is inactive." }, { status: 401 });

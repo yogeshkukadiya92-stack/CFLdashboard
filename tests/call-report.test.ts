@@ -104,3 +104,18 @@ test("lead CSV uses one row per linked lead, intersecting multi-select filters a
   assert.equal(callingReportLeadCsv(rows, ["Assignment Tags", "No of Attempts", "Lead Name"]),
     '"Lead Name","No of Attempts","Assignment Tags"\r\n"two","1","A, C"\r\n"\'=example ""quote""","2","A, C"');
 });
+
+test("call annotations are owner scoped, retry safe and retain duration, direction and reminder time", async () => {
+  const { applyCallAnnotation } = await import("../lib/call-annotation.ts");
+  const row = {...raw[1], leadId: ""};
+  const note = { kind: "note", body: "test note", id: "n", updatedAt: 100 };
+  assert.equal(applyCallAnnotation([row], "b", row.id, note), false);
+  assert.equal(applyCallAnnotation([row], "a", "other", note), false);
+  for (let i=0; i<2; i++) assert.ok(applyCallAnnotation([row], "a", row.id, note));
+  const follow = {kind:"followUp", id:"f", scheduledAt:Date.UTC(2027,0,3,10,25), updatedAt:200, status:"PENDING"};
+  assert.ok(applyCallAnnotation([row], "a", row.id, follow));
+  assert.ok(applyCallAnnotation([row], "a", row.id, {...follow, updatedAt:150,status:"CANCELLED"}));
+  const cells = callReportCells(row);
+  assert.deepEqual(cells.slice(5,8),[15,"test note","OUTGOING"]);
+  assert.match(cells[8],/3:55:00.*PENDING/i);
+});

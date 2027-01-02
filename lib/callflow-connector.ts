@@ -56,6 +56,8 @@ export function leadToCallFlow(lead: Lead, userId: string, duplicateCount = 1) {
 export type CallFlowEvent = { eventUuid: string; entityType: string; entityId: string; operation: string; payload?: Record<string, unknown> };
 
 export type CallFlowCallRecord = {
+  callNotes?: Array<{id:string; body:string; at:number}>;
+  callFollowUps?: Array<{id:string; scheduledAt:string; status:string; at:number}>;
   id: string;
   eventUuid: string;
   leadId: string;

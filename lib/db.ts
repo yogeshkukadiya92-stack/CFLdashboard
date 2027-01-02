@@ -662,3 +662,15 @@ export async function deleteLeadRecords(ids: string[]) {
       WHERE NOT (lead->>'id' = ANY($1::text[]))), '[]'::jsonb),
     updated_at = NOW() WHERE id = 1`, [ids]);
 }
+
+export async function readCallFlowState(transaction?: PoolClient) {
+  const db = transaction ?? getDbPool();
+  if (!db) return null;
+  const { rows } = await db.query(`SELECT leads, sales_people AS "salesPeople",
+    sales_team_users AS "salesTeamUsers", integrations FROM app_state WHERE id=1
+    ${transaction ? "FOR UPDATE" : ""}`);
+  const state = rows[0];
+  if (!state) return null;
+  state.salesPeople = reconcileSalesPeople(state.salesPeople, state.salesTeamUsers);
+  return state;
+}
